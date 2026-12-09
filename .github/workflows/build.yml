@@ -6,14 +6,32 @@ jobs:
   build:
     runs-on: ubuntu-latest
     container: vitasdk/vitasdk:latest
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
-      - name: Build
+
+      # vitaGL and its two helper libraries are built from source into the SDK.
+      - name: Build dependencies (vitaShaRK, math-neon, vitaGL)
         run: |
+          set -eo pipefail
+          mkdir -p /tmp/deps && cd /tmp/deps
+          git clone --depth 1 https://github.com/Rinnegatamante/vitaShaRK
+          git clone --depth 1 https://github.com/Rinnegatamante/math-neon
+          git clone --depth 1 https://github.com/Rinnegatamante/vitaGL
+          (cd vitaShaRK && make -j"$(nproc)" install) 2>&1 | tee /tmp/deps-shark.log
+          (cd math-neon && make -j"$(nproc)" install) 2>&1 | tee /tmp/deps-neon.log
+          (cd vitaGL && make -j"$(nproc)" install) 2>&1 | tee /tmp/deps-vitagl.log
+
+      - name: Build VitaBridge
+        run: |
+          set -eo pipefail
           cd vita
           mkdir -p build && cd build
           cmake .. 2>&1 | tee cmake.log
           make 2>&1 | tee make.log
+
       - name: Upload VPK
         if: success()
         uses: actions/upload-artifact@v4
@@ -28,3 +46,4 @@ jobs:
           path: |
             vita/build/cmake.log
             vita/build/make.log
+            /tmp/deps-*.log
