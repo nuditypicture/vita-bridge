@@ -22,7 +22,7 @@ static bool  s_net_ok = false;
 int net_init() {
     int r = sceSysmoduleLoadModule(SCE_SYSMODULE_NET);
     if (r < 0) return r;
-    if (sceNetShowNetstat() == SCE_NET_ERROR_ENOTINIT) {
+    if ((unsigned)sceNetShowNetstat() == (unsigned)SCE_NET_ERROR_ENOTINIT) {
         SceNetInitParam p;
         p.memory = s_net_mem;
         p.size   = sizeof(s_net_mem);
@@ -30,7 +30,9 @@ int net_init() {
         r = sceNetInit(&p);
         if (r < 0) return r;
     }
-        sceNetCtlInit();
+    // May return "already initialised" if another module started it; that's fine.
+    // A real failure shows up later as NoWifi from net_link_up().
+    sceNetCtlInit();
     s_net_ok = true;
     return 0;
 }
@@ -122,6 +124,9 @@ void log(const char* fmt, ...) {
     char buf[512];
     va_list ap; va_start(ap, fmt); vsnprintf(buf, sizeof(buf), fmt, ap); va_end(ap);
     sceClibPrintf("%s\n", buf);
+    // Also append to a file so you can read it on the Vita / over USB.
+    FILE* f = fopen("ux0:data/vitabridge/log.txt", "a");
+    if (f) { fputs(buf, f); fputc('\n', f); fclose(f); }
 }
 
 } // namespace plat
