@@ -13,6 +13,13 @@
 #include "map_view.h"
 #include "gl_view.h"
 
+// Padding: vita-elf-create needs ~3.5 KB of free space after the code, and VitaSDK's link
+// script starts the data segment on a 64 KB boundary. If the code happens to end just
+// short of one, the "segment 1 overlaps" error appears. This 8 KB of read-only data moves
+// the end of the code past the boundary. If that error ever returns after a code change,
+// change 8192 to 12288 (or any other size) and rebuild.
+extern "C" const unsigned char g_sce_pad[8192] __attribute__((used)) = {1};
+
 // Homebrew heap. The default newlib heap is small; reserve what the game needs
 // up front so a big malloc can't fail later (the classic C2-12828-1 crash).
 // Keep total (this + textures + mesh buffers) well under the ~360 MB usable budget.
