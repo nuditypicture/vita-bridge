@@ -11,11 +11,12 @@
 #include "game.h"
 #include "platform.h"
 #include "map_view.h"
+#include "gl_view.h"
 
 // Homebrew heap. The default newlib heap is small; reserve what the game needs
 // up front so a big malloc can't fail later (the classic C2-12828-1 crash).
 // Keep total (this + textures + mesh buffers) well under the ~360 MB usable budget.
-extern "C" { int _newlib_heap_size_user = 192 * 1024 * 1024; }
+extern "C" { int _newlib_heap_size_user = 96 * 1024 * 1024; }
 
 static float axis(uint8_t v) {               // 0..255 -> -1..1 with deadzone
     float f = ((int)v - 128) / 127.0f;
@@ -44,7 +45,21 @@ int main() {
     plat::log("connecting to %s:%d as %s (radius %d)", ip, port, name, radius);
     game.connect(ip, (uint16_t)port, name, (uint8_t)radius);
 
-    if (!mapview::init()) plat::log("framebuffer alloc failed");
+    // 3D view needs the shader compiler module. Hold SELECT at launch to force the simple map view.
+    bool use_gl = false;
+    {
+        SceCtrlData p0; sceCtrlPeekBufferPositive(0, &p0, 1);
+        FILE* sc = fopen("ur0:data/libshacccg.suprx", "rb");
+        bool have_sc = sc != NULL; if (sc) fclose(sc);
+        if (!have_sc) plat::log("libshacccg.suprx not found at ur0:data/ -> map view");
+        else if (p0.buttons & SCE_CTRL_SELECT) plat::log("SELECT held -> map view");
+        else {
+            plat::log("starting vitaGL...");
+            use_gl = glview::init();
+            plat::log(use_gl ? "vitaGL ready" : "vitaGL init failed -> map view");
+        }
+    }
+    if (!use_gl && !mapview::init()) plat::log("framebuffer alloc failed");
 
     SceCtrlData pad, old;
     memset(&old, 0, sizeof(old));
@@ -72,7 +87,7 @@ int main() {
             break;
         }
 
-        mapview::draw(game, now);              // top-down map (also consumes dirty chunks)
+        if (use_gl) glview::draw(game, now); else mapview::draw(game, now);
 
         if (now - last_log > 1000000) {
             last_log = now;

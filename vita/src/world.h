@@ -29,6 +29,9 @@ public:
     // Block query (returns 0/air for unloaded space).
     uint8_t block(int x, int y, int z) const;
 
+    // Raw 16^3 section (YZX order, 1 byte/block) or nullptr if not loaded.
+    const uint8_t* section(int cx, int sy, int cz) const;
+
     // Called once per frame; dirty chunks are what your mesher should rebuild.
     std::vector<uint64_t>& dirty_chunks() { return dirty_; }
     static uint64_t chunk_key(int32_t cx, int32_t cz) { return ((uint64_t)(uint32_t)cx << 32) | (uint32_t)cz; }
