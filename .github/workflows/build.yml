@@ -20,6 +20,7 @@ jobs:
           git clone --depth 1 https://github.com/Rinnegatamante/vitaShaRK
           git clone --depth 1 https://github.com/Rinnegatamante/math-neon
           git clone --depth 1 https://github.com/Rinnegatamante/vitaGL
+          git clone --depth 1 https://github.com/nothings/stb
           (cd vitaShaRK && make -j"$(nproc)" install) 2>&1 | tee /tmp/deps-shark.log
           (cd math-neon && make -j"$(nproc)" install) 2>&1 | tee /tmp/deps-neon.log
           (cd vitaGL && make -j"$(nproc)" install) 2>&1 | tee /tmp/deps-vitagl.log
@@ -30,7 +31,7 @@ jobs:
           cd vita
           mkdir -p build && cd build
           cmake .. 2>&1 | tee cmake.log
-          make 2>&1 | tee make.log
+          cmake -DSTB_DIR=/tmp/deps/stb .. 2>&1 | tee cmake.log
 
       - name: Upload VPK
         if: success()
