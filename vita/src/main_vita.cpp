@@ -4,6 +4,8 @@
 #include <psp2/ctrl.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/power.h>
+#include <psp2/io/stat.h>
+#include <psp2/kernel/threadmgr.h>
 #include <stdio.h>
 #include <string.h>
 #include "game.h"
@@ -21,6 +23,9 @@ static float axis(uint8_t v) {               // 0..255 -> -1..1 with deadzone
 }
 
 int main() {
+    sceIoMkdir("ux0:data", 0777);
+    sceIoMkdir("ux0:data/vitabridge", 0777);
+    plat::log("=== VitaBridge started ===");
     char ip[32] = "192.168.1.50", name[17] = "VitaPlayer";
     int port = VBP_DEFAULT_PORT, radius = 5;
     if (FILE* f = fopen("ux0:data/vitabridge/config.txt", "r")) {
@@ -79,6 +84,8 @@ int main() {
         plat::sleep_ms(16);                   // stand-in for vsync until there's a renderer
     }
 
+    plat::log("exiting: connection ended or failed (see lines above)");
+    sceKernelDelayThread(3 * 1000 * 1000);
     game.shutdown();
     plat::net_term();
     sceKernelExitProcess(0);
