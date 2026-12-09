@@ -27,6 +27,7 @@ add_executable(${PROJECT_NAME}
   src/world.cpp
   src/net_client.cpp
   src/platform.cpp
+  src/map_view.cpp
 )
 
 target_link_libraries(${PROJECT_NAME}
@@ -38,6 +39,8 @@ target_link_libraries(${PROJECT_NAME}
   SceLibKernel_stub
   SceKernelThreadMgr_stub
   SceProcessmgr_stub
+  SceDisplay_stub
+  SceSysmem_stub
   stdc++
   m
 )
