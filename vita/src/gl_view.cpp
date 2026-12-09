@@ -76,7 +76,9 @@ void draw_array(const MeshVert* v, int count) {
 
 bool init() {
     // Leave 16 MB of RAM for everything that isn't the GPU; vitaGL takes the rest as its pool.
-    if (!vglInitExtended(0x800000, W, H, 0x1000000, SCE_GXM_MULTISAMPLE_NONE)) return false;
+    // NOTE: vitaGL returns GL_TRUE only when it had to LOWER the resolution, and GL_FALSE on a
+    // normal successful init. So the return value is not an error flag; ignore it.
+    vglInitExtended(0x800000, W, H, 0x1000000, SCE_GXM_MULTISAMPLE_NONE);
     glClearColor(0.55f, 0.72f, 1.0f, 1.0f);
     glEnable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);                       // flip on once visuals are confirmed
