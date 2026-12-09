@@ -10,6 +10,7 @@
 #include <string.h>
 #include "game.h"
 #include "platform.h"
+#include "map_view.h"
 
 // Homebrew heap. The default newlib heap is small; reserve what the game needs
 // up front so a big malloc can't fail later (the classic C2-12828-1 crash).
@@ -43,6 +44,8 @@ int main() {
     plat::log("connecting to %s:%d as %s (radius %d)", ip, port, name, radius);
     game.connect(ip, (uint16_t)port, name, (uint8_t)radius);
 
+    if (!mapview::init()) plat::log("framebuffer alloc failed");
+
     SceCtrlData pad, old;
     memset(&old, 0, sizeof(old));
     uint64_t last_log = 0;
@@ -69,10 +72,7 @@ int main() {
             break;
         }
 
-        // Your renderer goes here: rebuild meshes for game.world.dirty_chunks(),
-        // draw remote entities at e.interp.sample(game.world.clock.render_tick(now)),
-        // draw the local player blended by game.step.alpha().
-        game.world.dirty_chunks().clear();
+        mapview::draw(game, now);              // top-down map (also consumes dirty chunks)
 
         if (now - last_log > 1000000) {
             last_log = now;
@@ -81,7 +81,6 @@ int main() {
                       game.world.sections_dropped, (unsigned)game.world.entities.size(),
                       game.ping_ms, game.net.stats.bytes_in.load() / 1024);
         }
-        plat::sleep_ms(16);                   // stand-in for vsync until there's a renderer
     }
 
     plat::log("exiting: connection ended or failed (see lines above)");
