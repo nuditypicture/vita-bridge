@@ -30,8 +30,7 @@ int net_init() {
         r = sceNetInit(&p);
         if (r < 0) return r;
     }
-    r = sceNetCtlInit();
-    if (r < 0 && r != (int)SCE_NETCTL_ERROR_NOT_TERMINATED) return r;
+        sceNetCtlInit();
     s_net_ok = true;
     return 0;
 }
