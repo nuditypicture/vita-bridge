@@ -30,8 +30,9 @@ jobs:
           set -eo pipefail
           cd vita
           mkdir -p build && cd build
-          cmake .. 2>&1 | tee cmake.log
           cmake -DSTB_DIR=/tmp/deps/stb .. 2>&1 | tee cmake.log
+          make 2>&1 | tee make.log
+          ls -l *.vpk   # fails the job if no VPK was produced
 
       - name: Upload VPK
         if: success()
