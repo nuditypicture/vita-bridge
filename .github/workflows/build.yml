@@ -1,0 +1,30 @@
+name: Build Vita VPK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: vitasdk/vitasdk:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cd vita
+          mkdir -p build && cd build
+          cmake .. 2>&1 | tee cmake.log
+          make 2>&1 | tee make.log
+      - name: Upload VPK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: VitaBridge-vpk
+          path: vita/build/*.vpk
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            vita/build/cmake.log
+            vita/build/make.log
