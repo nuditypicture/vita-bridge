@@ -173,6 +173,14 @@ bool World::handle(uint8_t type, const uint8_t* p, uint16_t len, uint64_t now_us
     }
 }
 
+const uint8_t* World::section(int cx, int sy, int cz) const {
+    if (sy < 0 || sy >= 16) return nullptr;
+    auto it = columns_.find(chunk_key(cx, cz));
+    if (it == columns_.end()) return nullptr;
+    int32_t slot = it->second.slot[sy];
+    return slot < 0 ? nullptr : pool_ + (size_t)slot * VBP_SECTION_VOLUME;
+}
+
 uint8_t World::block(int x, int y, int z) const {
     if (y < 0 || y >= 256) return 0;
     auto it = columns_.find(chunk_key(x >> 4, z >> 4));

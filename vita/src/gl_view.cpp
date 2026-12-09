@@ -1,0 +1,170 @@
+#include "gl_view.h"
+#include <vitaGL.h>
+#include <math.h>
+#include <unordered_map>
+#include "mesh.h"
+#include "platform.h"
+
+namespace glview {
+namespace {
+const int W = 960, H = 544;
+const float FAR_PLANE = 160.0f, NEAR_PLANE = 0.1f, FOV_DEG = 70.0f, EYE = 1.62f;
+const uint64_t REBUILD_BUDGET_US = 8000;       // max mesh time per frame
+
+struct GpuMesh { GLuint vbo = 0; uint32_t opaque = 0, total = 0; };
+std::unordered_map<uint64_t, GpuMesh> g_mesh;
+std::vector<uint64_t> g_pending;
+ColumnMesh g_tmp;
+
+void drop(GpuMesh& m) { if (m.vbo) { glDeleteBuffers(1, &m.vbo); m.vbo = 0; } m.opaque = m.total = 0; }
+
+void rebuild(const World& w, uint64_t key) {
+    int cx = (int)(int32_t)(key >> 32), cz = (int)(int32_t)(uint32_t)key;
+    build_column_mesh(w, cx, cz, g_tmp);
+    GpuMesh& m = g_mesh[key];
+    drop(m);
+    if (g_tmp.v.empty()) { g_mesh.erase(key); return; }
+    glGenBuffers(1, &m.vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, m.vbo);
+    glBufferData(GL_ARRAY_BUFFER, g_tmp.v.size() * sizeof(MeshVert), g_tmp.v.data(), GL_STATIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    m.opaque = g_tmp.opaque_count; m.total = (uint32_t)g_tmp.v.size();
+}
+
+void perspective(float fov_deg, float aspect, float n, float f) {
+    float t = 1.0f / tanf(fov_deg * 3.14159265f / 360.0f);
+    float m[16] = { t / aspect, 0, 0, 0,   0, t, 0, 0,   0, 0, (f + n) / (n - f), -1,   0, 0, 2 * f * n / (n - f), 0 };
+    glMatrixMode(GL_PROJECTION); glLoadMatrixf(m);
+}
+
+// Right-handed look-along matrix (column-major) for eye + forward vector.
+void look(float ex, float ey, float ez, float fx, float fy, float fz) {
+    float rx = -fz, rz = fx, rl = sqrtf(rx * rx + rz * rz);          // right = forward x up(0,1,0)
+    if (rl < 1e-5f) { rx = 1; rz = 0; rl = 1; }
+    rx /= rl; rz /= rl;
+    float ry = 0;
+    float ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;   // up = right x forward
+    float m[16] = {
+        rx, ux, -fx, 0,
+        ry, uy, -fy, 0,
+        rz, uz, -fz, 0,
+        -(rx * ex + ry * ey + rz * ez), -(ux * ex + uy * ey + uz * ez), (fx * ex + fy * ey + fz * ez), 1 };
+    glMatrixMode(GL_MODELVIEW); glLoadMatrixf(m);
+}
+
+void box(std::vector<MeshVert>& out, float cx, float y0, float cz, float hw, float h, uint8_t r, uint8_t g, uint8_t b) {
+    static const int F[6][4][3] = {
+        {{0,1,0},{0,1,1},{1,1,1},{1,1,0}}, {{0,0,0},{1,0,0},{1,0,1},{0,0,1}}, {{1,0,0},{1,1,0},{1,1,1},{1,0,1}},
+        {{0,0,0},{0,0,1},{0,1,1},{0,1,0}}, {{0,0,1},{1,0,1},{1,1,1},{0,1,1}}, {{0,0,0},{0,1,0},{1,1,0},{1,0,0}} };
+    static const float S[6] = {1.0f, 0.5f, 0.8f, 0.8f, 0.65f, 0.65f};
+    for (int f = 0; f < 6; f++) {
+        MeshVert q[4];
+        for (int i = 0; i < 4; i++)
+            q[i] = { cx - hw + F[f][i][0] * 2 * hw, y0 + F[f][i][1] * h, cz - hw + F[f][i][2] * 2 * hw,
+                     (uint8_t)(r * S[f]), (uint8_t)(g * S[f]), (uint8_t)(b * S[f]), 255 };
+        out.push_back(q[0]); out.push_back(q[1]); out.push_back(q[2]);
+        out.push_back(q[0]); out.push_back(q[2]); out.push_back(q[3]);
+    }
+}
+
+void draw_array(const MeshVert* v, int count) {
+    glVertexPointer(3, GL_FLOAT, sizeof(MeshVert), &v[0].x);
+    glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(MeshVert), &v[0].r);
+    glDrawArrays(GL_TRIANGLES, 0, count);
+}
+} // namespace
+
+bool init() {
+    // Leave 16 MB of RAM for everything that isn't the GPU; vitaGL takes the rest as its pool.
+    if (!vglInitExtended(0x800000, W, H, 0x1000000, SCE_GXM_MULTISAMPLE_NONE)) return false;
+    glClearColor(0.55f, 0.72f, 1.0f, 1.0f);
+    glEnable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);                       // flip on once visuals are confirmed
+    return true;
+}
+
+void draw(Game& g, uint64_t now_us) {
+    // 1) rebuild a few columns per frame, within a time budget
+    std::vector<uint64_t>& d = g.world.dirty_chunks();
+    for (uint64_t k : d) g_pending.push_back(k);
+    d.clear();
+    uint64_t t0 = plat::time_us();
+    while (!g_pending.empty() && plat::time_us() - t0 < REBUILD_BUDGET_US) {
+        rebuild(g.world, g_pending.back());
+        g_pending.pop_back();
+    }
+
+    // 2) camera from the blended local player
+    float a = g.step.alpha(); if (a > 1) a = 1;
+    float ex = g.me.px + (g.me.x - g.me.px) * a, ey = g.me.py + (g.me.y - g.me.py) * a + EYE, ez = g.me.pz + (g.me.z - g.me.pz) * a;
+    float yaw = g.me.yaw * 3.14159265f / 180.0f, pit = g.me.pitch * 3.14159265f / 180.0f;
+    float fx = -sinf(yaw) * cosf(pit), fy = -sinf(pit), fz = cosf(yaw) * cosf(pit);
+
+    glViewport(0, 0, W, H);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    perspective(FOV_DEG, (float)W / H, NEAR_PLANE, FAR_PLANE);
+    look(ex, ey, ez, fx, fy, fz);
+
+    // 3) visible columns, nearest-agnostic (depth buffer sorts opaque)
+    std::vector<const GpuMesh*> vis;
+    float hl = sqrtf(fx * fx + fz * fz); float hx = hl > 1e-4f ? fx / hl : 0, hz = hl > 1e-4f ? fz / hl : 1;
+    for (auto& kv : g_mesh) {
+        int cx = (int)(int32_t)(kv.first >> 32), cz = (int)(int32_t)(uint32_t)kv.first;
+        float dx = cx * 16 + 8 - ex, dz = cz * 16 + 8 - ez, dist = sqrtf(dx * dx + dz * dz);
+        if (dist > FAR_PLANE) continue;
+        if (dist > 24.0f && (dx * hx + dz * hz) / dist < 0.3f) continue;     // behind / far to the side
+        vis.push_back(&kv.second);
+    }
+
+    glEnableClientState(GL_VERTEX_ARRAY);
+    glEnableClientState(GL_COLOR_ARRAY);
+    // opaque pass
+    glDisable(GL_BLEND);
+    for (const GpuMesh* m : vis) {
+        if (!m->opaque) continue;
+        glBindBuffer(GL_ARRAY_BUFFER, m->vbo);
+        glVertexPointer(3, GL_FLOAT, sizeof(MeshVert), (const void*)0);
+        glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(MeshVert), (const void*)12);
+        glDrawArrays(GL_TRIANGLES, 0, m->opaque);
+    }
+    // translucent pass (water): no depth writes
+    glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); glDepthMask(GL_FALSE);
+    for (const GpuMesh* m : vis) {
+        if (m->total <= m->opaque) continue;
+        glBindBuffer(GL_ARRAY_BUFFER, m->vbo);
+        glVertexPointer(3, GL_FLOAT, sizeof(MeshVert), (const void*)0);
+        glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(MeshVert), (const void*)12);
+        glDrawArrays(GL_TRIANGLES, m->opaque, m->total - m->opaque);
+    }
+    glDepthMask(GL_TRUE); glDisable(GL_BLEND);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+    // 4) other entities as coloured boxes
+    static std::vector<MeshVert> eb; eb.clear();
+    double t = g.world.clock.render_tick(now_us);
+    for (auto& kv : g.world.entities) {
+        Snapshot s = kv.second.interp.sample(t);
+        uint32_t h = kv.second.vita_type * 2654435761u;
+        box(eb, s.x, s.y, s.z, 0.3f, 1.7f, 120 + ((h >> 8) & 127), 120 + ((h >> 16) & 127), 120 + ((h >> 24) & 127));
+    }
+    if (!eb.empty()) draw_array(eb.data(), (int)eb.size());
+    glDisableClientState(GL_COLOR_ARRAY);
+    glDisableClientState(GL_VERTEX_ARRAY);
+
+    // 5) crosshair (2D)
+    glDisable(GL_DEPTH_TEST);
+    glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(0, W, H, 0, -1, 1);
+    glMatrixMode(GL_MODELVIEW); glLoadIdentity();
+    static const MeshVert ch[12] = {
+        {W/2-9.f,H/2-1.f,0,255,255,255,255},{W/2+9.f,H/2-1.f,0,255,255,255,255},{W/2+9.f,H/2+1.f,0,255,255,255,255},
+        {W/2-9.f,H/2-1.f,0,255,255,255,255},{W/2+9.f,H/2+1.f,0,255,255,255,255},{W/2-9.f,H/2+1.f,0,255,255,255,255},
+        {W/2-1.f,H/2-9.f,0,255,255,255,255},{W/2+1.f,H/2-9.f,0,255,255,255,255},{W/2+1.f,H/2+9.f,0,255,255,255,255},
+        {W/2-1.f,H/2-9.f,0,255,255,255,255},{W/2+1.f,H/2+9.f,0,255,255,255,255},{W/2-1.f,H/2+9.f,0,255,255,255,255} };
+    glEnableClientState(GL_VERTEX_ARRAY); glEnableClientState(GL_COLOR_ARRAY);
+    draw_array(ch, 12);
+    glDisableClientState(GL_COLOR_ARRAY); glDisableClientState(GL_VERTEX_ARRAY);
+    glEnable(GL_DEPTH_TEST);
+
+    vglSwapBuffers(GL_FALSE);
+}
+} // namespace glview
