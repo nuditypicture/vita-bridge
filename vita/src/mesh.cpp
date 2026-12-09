@@ -21,6 +21,46 @@ void block_rgb(uint8_t id, int& r, int& g, int& b) {
 }
 bool block_is_liquid(uint8_t id) { return id == 8 || id == 9 || id == 10 || id == 11; }
 
+
+// ---- classic 16x16 terrain.png tile table -------------------------------------------------
+namespace {
+bool g_textured = false;
+
+struct BT { uint8_t top, bot, side, tint; };           // tint: 0 none, 1 grass, 2 foliage
+BT g_bt[256];
+bool g_skip[256];                                       // not a full cube: draw nothing
+bool g_tbl_ready = false;
+
+void T(int id, int top, int bot, int side, int tint = 0) { g_bt[id] = { (uint8_t)top, (uint8_t)bot, (uint8_t)side, (uint8_t)tint }; }
+void T1(int id, int all, int tint = 0) { T(id, all, all, all, tint); }
+
+void init_tables() {
+    if (g_tbl_ready) return;
+    g_tbl_ready = true;
+    for (int i = 0; i < 256; i++) { g_bt[i] = { 255, 255, 255, 0 }; g_skip[i] = false; }
+    T1(1, 1);  T(2, 0, 2, 3, 1); T1(3, 2);  T1(4, 16); T1(5, 4);  T1(7, 17);
+    T1(8, 205); T1(9, 205); T1(10, 237); T1(11, 237);
+    T1(12, 18); T1(13, 19); T1(14, 32); T1(15, 33); T1(16, 34);
+    T(17, 21, 21, 20); T1(18, 53, 2); T1(19, 48); T1(20, 49); T1(21, 160); T1(22, 144);
+    T(23, 62, 62, 45); T(24, 176, 208, 192); T1(25, 74); T1(35, 64);
+    T1(41, 23); T1(42, 22); T(43, 6, 6, 5); T(44, 6, 6, 5); T1(45, 7); T(46, 9, 10, 8);
+    T(47, 4, 4, 35); T1(48, 36); T1(49, 37); T1(52, 65); T1(53, 4); T(54, 25, 25, 26);
+    T1(56, 50); T1(57, 24); T(58, 43, 4, 59); T(60, 87, 2, 2); T(61, 62, 62, 45); T(62, 62, 62, 45);
+    T1(67, 16); T1(73, 51); T1(74, 51); T1(78, 66); T1(79, 67); T1(80, 66); T(81, 69, 71, 70);
+    T1(82, 72); T(84, 75, 74, 74); T(86, 102, 102, 118); T1(87, 103); T1(88, 104); T1(89, 105);
+    T(91, 102, 102, 118); T1(97, 1); T1(108, 7); T1(125, 4); T1(126, 4); T(128, 176, 192, 192);
+    const int skip[] = { 6,26,27,28,29,30,31,32,33,34,36,37,38,39,40,50,51,55,59,63,64,65,66,68,69,70,71,72,75,76,77,83,
+                         85,90,92,93,94,96,101,102,104,105,106,107,111,113,115,117,127,131,132,139,140,141,142,143,144,
+                         145,147,148,149,150,157,160,171,175,176,178,183,184,185,186,187,188,189,190,191,192,193,194,
+                         195,196,197,198,207 };
+    for (int s : skip) g_skip[s] = true;
+}
+
+inline int face_tile(const BT& b, int face) { return face == 0 ? b.top : face == 1 ? b.bot : b.side; }
+} // namespace
+
+void mesh_set_textured(bool on) { g_textured = on; init_tables(); }
+
 namespace {
 const int PY = 256, PZ = 18, PX = 18;
 inline int pidx(int x, int y, int z) { return (y * PZ + (z + 1)) * PX + (x + 1); }   // x,z in [-1,16]
@@ -63,31 +103,57 @@ void build_column_mesh(const World& w, int cx, int cz, ColumnMesh& out) {
     if (!any) return;
 
     std::vector<MeshVert> water;
+    init_tables();
     const int ox = cx * 16, oz = cz * 16;
+    const float INSET = 0.0006f;
     for (int y = 0; y < PY; y++)
     for (int z = 0; z < 16; z++)
     for (int x = 0; x < 16; x++) {
         uint8_t id = pad[pidx(x, y, z)];
-        if (!id) continue;
+        if (!id || g_skip[id]) continue;
         bool liquid = block_is_liquid(id);
+        const BT& bt = g_bt[id];
         int r, g, b; block_rgb(id, r, g, b);
         uint32_t nh = ((uint32_t)(ox + x) * 73856093u) ^ ((uint32_t)y * 19349663u) ^ ((uint32_t)(oz + z) * 83492791u);
-        float noise = 0.94f + (float)((nh >> 4) & 7) * 0.0171f;          // 0.94 .. 1.06
+        float noise = g_textured ? 0.97f + (float)((nh >> 4) & 7) * 0.0086f      // 0.97 .. 1.03
+                                 : 0.94f + (float)((nh >> 4) & 7) * 0.0171f;     // 0.94 .. 1.06
 
-        for (const Face& f : FACES) {
+        for (int fi = 0; fi < 6; fi++) {
+            const Face& f = FACES[fi];
             int ny = y + f.dy;
             uint8_t n = (ny < 0 || ny >= PY) ? (ny < 0 ? 1 : 0) : pad[pidx(x + f.dx, ny, z + f.dz)];
             bool show;
-            if (n == 0) show = true;
+            if (n == 0 || g_skip[n]) show = true;
             else if (liquid) show = false;                                // liquid next to anything solid or liquid: hidden
             else show = block_is_liquid(n);                               // solid seen through water
             if (!show) continue;
+
+            // Colour: textured -> white/tint * shade; flat -> block colour * shade.
+            float cr = (float)r, cg = (float)g, cb = (float)b;
+            int tile = 0;
+            float u0 = 0, v0 = 0;
+            if (g_textured) {
+                tile = face_tile(bt, fi);
+                if (tile == 255) { tile = 1; cr = r * 255.0f / 125; cg = g * 255.0f / 125; cb = b * 255.0f / 125; }  // no tile: tinted stone
+                else { cr = cg = cb = 255; }
+                bool tint = (bt.tint == 1 && fi == 0) || bt.tint == 2;     // grass: top only; leaves: all sides
+                if (tint) { if (bt.tint == 1) { cr = 145; cg = 189; cb = 89; } else { cr = 100; cg = 170; cb = 60; } }
+                u0 = (float)(tile % 16) / 16.0f; v0 = (float)(tile / 16) / 16.0f;
+            }
             float k = f.shade * noise;
-            uint8_t cr = (uint8_t)(r * k > 255 ? 255 : r * k), cg = (uint8_t)(g * k > 255 ? 255 : g * k), cb = (uint8_t)(b * k > 255 ? 255 : b * k);
+            uint8_t pr = (uint8_t)(cr * k > 255 ? 255 : cr * k), pg = (uint8_t)(cg * k > 255 ? 255 : cg * k), pb = (uint8_t)(cb * k > 255 ? 255 : cb * k);
             uint8_t ca = (id == 8 || id == 9) ? 170 : 255;
             MeshVert q[4];
-            for (int i = 0; i < 4; i++)
-                q[i] = { (float)(ox + x + f.c[i][0]), (float)(y + f.c[i][1]), (float)(oz + z + f.c[i][2]), cr, cg, cb, ca };
+            // side faces: u runs left->right as seen from outside, v from the top (row 0) down
+            float rxv = (float)f.dz, rzv = (float)(-f.dx);                  // right = (-n) x up = (nz, 0, -nx)
+            for (int i = 0; i < 4; i++) {
+                float px = (float)f.c[i][0], py = (float)f.c[i][1], pz = (float)f.c[i][2];
+                float u, v;
+                if (f.dy != 0) { u = px; v = (f.dy > 0) ? pz : 1.0f - pz; }
+                else { float d = rxv * px + rzv * pz; u = (rxv + rzv) > 0 ? d : 1.0f + d; v = 1.0f - py; }
+                q[i] = { (float)(ox + x) + px, (float)y + py, (float)(oz + z) + pz, pr, pg, pb, ca,
+                         u0 + (INSET + u * (1 - 2 * INSET)) / 16.0f, v0 + (INSET + v * (1 - 2 * INSET)) / 16.0f };
+            }
             std::vector<MeshVert>& dst = (ca < 255) ? water : out.v;
             dst.push_back(q[0]); dst.push_back(q[1]); dst.push_back(q[2]);
             dst.push_back(q[0]); dst.push_back(q[2]); dst.push_back(q[3]);

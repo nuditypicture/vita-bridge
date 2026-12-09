@@ -4,17 +4,37 @@
 #include <unordered_map>
 #include "mesh.h"
 #include "platform.h"
+#include "stb_image.h"
 
 namespace glview {
 namespace {
 const int W = 960, H = 544;
-const float FAR_PLANE = 160.0f, NEAR_PLANE = 0.1f, FOV_DEG = 70.0f, EYE = 1.62f;
+const float FAR_PLANE = 110.0f, NEAR_PLANE = 0.1f, FOV_DEG = 70.0f, EYE = 1.62f;
 const uint64_t REBUILD_BUDGET_US = 8000;       // max mesh time per frame
 
 struct GpuMesh { GLuint vbo = 0; uint32_t opaque = 0, total = 0; };
 std::unordered_map<uint64_t, GpuMesh> g_mesh;
 std::vector<uint64_t> g_pending;
 ColumnMesh g_tmp;
+GLuint g_atlas = 0;
+bool g_textured = false, g_cull = true;
+
+// Loads the user's own terrain.png from the Vita (never shipped in the VPK or the repo).
+bool load_atlas() {
+    int w = 0, h = 0, n = 0;
+    unsigned char* px = stbi_load("ux0:data/vitabridge/terrain.png", &w, &h, &n, 4);
+    if (!px) { plat::log("terrain.png not found/readable in ux0:data/vitabridge -> flat colours (%s)", stbi_failure_reason()); return false; }
+    plat::log("terrain.png loaded %dx%d", w, h);
+    glGenTextures(1, &g_atlas);
+    glBindTexture(GL_TEXTURE_2D, g_atlas);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    stbi_image_free(px);
+    return true;
+}
 
 void drop(GpuMesh& m) { if (m.vbo) { glDeleteBuffers(1, &m.vbo); m.vbo = 0; } m.opaque = m.total = 0; }
 
@@ -81,9 +101,14 @@ bool init() {
     vglInitExtended(0x800000, W, H, 0x1000000, SCE_GXM_MULTISAMPLE_NONE);
     glClearColor(0.55f, 0.72f, 1.0f, 1.0f);
     glEnable(GL_DEPTH_TEST);
-    glDisable(GL_CULL_FACE);                       // flip on once visuals are confirmed
+    glFrontFace(GL_CCW);
+    glCullFace(GL_BACK);
+    g_textured = load_atlas();
+    mesh_set_textured(g_textured);
     return true;
 }
+
+void toggle_cull() { g_cull = !g_cull; plat::log("back-face culling %s", g_cull ? "on" : "off"); }
 
 void draw(Game& g, uint64_t now_us) {
     // 1) rebuild a few columns per frame, within a time budget
@@ -120,26 +145,39 @@ void draw(Game& g, uint64_t now_us) {
 
     glEnableClientState(GL_VERTEX_ARRAY);
     glEnableClientState(GL_COLOR_ARRAY);
-    // opaque pass
+    if (g_cull) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
+    if (g_textured) {
+        glEnable(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D, g_atlas);
+        glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+    }
+    // opaque pass (alpha test cuts out glass and similar)
     glDisable(GL_BLEND);
+    if (g_textured) { glEnable(GL_ALPHA_TEST); glAlphaFunc(GL_GREATER, 0.5f); }
     for (const GpuMesh* m : vis) {
         if (!m->opaque) continue;
         glBindBuffer(GL_ARRAY_BUFFER, m->vbo);
         glVertexPointer(3, GL_FLOAT, sizeof(MeshVert), (const void*)0);
         glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(MeshVert), (const void*)12);
+        if (g_textured) glTexCoordPointer(2, GL_FLOAT, sizeof(MeshVert), (const void*)16);
         glDrawArrays(GL_TRIANGLES, 0, m->opaque);
     }
-    // translucent pass (water): no depth writes
+    if (g_textured) glDisable(GL_ALPHA_TEST);
+    // translucent pass (water): no depth writes, drawn from both sides
+    glDisable(GL_CULL_FACE);
     glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); glDepthMask(GL_FALSE);
     for (const GpuMesh* m : vis) {
         if (m->total <= m->opaque) continue;
         glBindBuffer(GL_ARRAY_BUFFER, m->vbo);
         glVertexPointer(3, GL_FLOAT, sizeof(MeshVert), (const void*)0);
         glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(MeshVert), (const void*)12);
+        if (g_textured) glTexCoordPointer(2, GL_FLOAT, sizeof(MeshVert), (const void*)16);
         glDrawArrays(GL_TRIANGLES, m->opaque, m->total - m->opaque);
     }
     glDepthMask(GL_TRUE); glDisable(GL_BLEND);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
+    if (g_textured) { glDisableClientState(GL_TEXTURE_COORD_ARRAY); glDisable(GL_TEXTURE_2D); }
+    glDisable(GL_CULL_FACE);
 
     // 4) other entities as coloured boxes
     static std::vector<MeshVert> eb; eb.clear();

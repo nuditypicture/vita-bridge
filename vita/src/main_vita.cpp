@@ -86,6 +86,7 @@ int main() {
         in.sprint = pad.buttons & SCE_CTRL_L1;
         in.attack_pressed = (pad.buttons & SCE_CTRL_RTRIGGER) && !(old.buttons & SCE_CTRL_RTRIGGER);
         in.use_pressed    = (pad.buttons & SCE_CTRL_LTRIGGER) && !(old.buttons & SCE_CTRL_LTRIGGER);
+        if (use_gl && (pad.buttons & SCE_CTRL_SELECT) && !(old.buttons & SCE_CTRL_SELECT)) glview::toggle_cull();
         old = pad;
 
         uint64_t now = plat::time_us();
