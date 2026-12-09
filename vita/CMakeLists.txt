@@ -21,6 +21,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_C_FLAGS   "${CMAKE_C_FLAGS} -O2 -Wall -mfpu=neon -mfloat-abi=hard")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O2 -Wall -mfpu=neon -mfloat-abi=hard -fno-exceptions -fno-rtti")
 
+# stb_image.h comes from the nothings/stb repo; the GitHub workflow clones it and passes -DSTB_DIR=...
+if(NOT DEFINED STB_DIR)
+  message(FATAL_ERROR "Pass -DSTB_DIR=<folder containing stb_image.h>")
+endif()
+include_directories(${STB_DIR})
+
 add_executable(${PROJECT_NAME}
   src/main_vita.cpp
   src/game.cpp
@@ -30,6 +36,7 @@ add_executable(${PROJECT_NAME}
   src/map_view.cpp
   src/mesh.cpp
   src/gl_view.cpp
+  src/stb_impl.cpp
 )
 
 target_link_libraries(${PROJECT_NAME}
