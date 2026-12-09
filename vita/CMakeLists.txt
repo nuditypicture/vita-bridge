@@ -28,9 +28,22 @@ add_executable(${PROJECT_NAME}
   src/net_client.cpp
   src/platform.cpp
   src/map_view.cpp
+  src/mesh.cpp
+  src/gl_view.cpp
 )
 
 target_link_libraries(${PROJECT_NAME}
+  vitaGL
+  mathneon
+  vitashark
+  SceShaccCg_stub
+  SceShaccCgExt
+  taihen_stub
+  SceGxm_stub
+  SceCommonDialog_stub
+  SceAppMgr_stub
+  SceAppUtil_stub
+  SceKernelDmacMgr_stub
   SceNet_stub
   SceNetCtl_stub
   SceSysmodule_stub
