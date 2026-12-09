@@ -1,0 +1,42 @@
+// Glue between NetClient, World and the local player. Platform-independent:
+// the Vita main loop feeds it controller input, the host test feeds it a script.
+#pragma once
+#include "net_client.h"
+#include "world.h"
+
+struct PadInput {
+    float move_fwd = 0, move_strafe = 0;   // -1..1
+    float look_yaw = 0, look_pitch = 0;    // degrees per second
+    bool jump = false, sneak = false, sprint = false;
+    bool attack_pressed = false, use_pressed = false;   // edge-triggered
+};
+
+struct LocalPlayer {
+    float x = 0, y = 0, z = 0, yaw = 0, pitch = 0, vy = 0;
+    float px = 0, py = 0, pz = 0;   // previous physics state (for render blending)
+    bool on_ground = false;
+};
+
+class Game {
+public:
+    Game() : world(3072) {}
+    bool connect(const char* ip, uint16_t port, const char* name, uint8_t radius);
+    // Run once per rendered frame. Returns false once the connection has ended.
+    bool frame(const PadInput& in, uint64_t now_us);
+    void shutdown() { net.stop(); }
+
+    NetClient net;
+    World world;
+    LocalPlayer me;
+    FixedStep step;
+    uint32_t input_seq = 0;
+    uint32_t ping_ms = 0;
+    uint32_t bad_frames = 0;
+
+private:
+    static void on_frame(void* self, uint8_t type, const uint8_t* p, uint16_t len);
+    void physics_tick(const PadInput& in);
+    bool raycast(int* bx, int* by, int* bz, int* face) const;
+    uint64_t now_us_ = 0, last_ping_us_ = 0;
+    bool spawned_ = false;
+};

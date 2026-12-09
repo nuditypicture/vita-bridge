@@ -1,0 +1,131 @@
+#include "game.h"
+#include "platform.h"
+#include <math.h>
+
+static const float DEG = 3.14159265f / 180.0f;
+
+bool Game::connect(const char* ip, uint16_t port, const char* name, uint8_t radius) {
+    return net.start(ip, port, name, radius);
+}
+
+void Game::on_frame(void* self, uint8_t type, const uint8_t* p, uint16_t len) {
+    Game* g = (Game*)self;
+    if (type == VBP_S_PONG && len >= 4) {
+        uint32_t sent; memcpy(&sent, p, 4);
+        g->ping_ms = (uint32_t)(g->now_us_ / 1000) - sent;
+        return;
+    }
+    if (!g->world.handle(type, p, len, g->now_us_)) g->bad_frames++;
+}
+
+static bool solid(uint8_t id) {
+    // Liquids and air are passable. Extend with your Vita block table.
+    return id != 0 && id != 8 && id != 9 && id != 10 && id != 11;
+}
+
+void Game::physics_tick(const PadInput& in) {
+    me.px = me.x; me.py = me.y; me.pz = me.z;
+    me.yaw   += in.look_yaw / 20.0f;
+    me.pitch += in.look_pitch / 20.0f;
+    if (me.pitch > 90) me.pitch = 90;
+    if (me.pitch < -90) me.pitch = -90;
+
+    float speed = (in.sprint ? 5.6f : in.sneak ? 1.3f : 4.3f) / 20.0f;   // blocks per tick
+    float s = sinf(me.yaw * DEG), c = cosf(me.yaw * DEG);
+    float dx = (-s * in.move_fwd + c * in.move_strafe) * speed;
+    float dz = ( c * in.move_fwd + s * in.move_strafe) * speed;
+
+    // Minimal AABB-less collision: feet + head cells. Good enough to walk terrain;
+    // swap for a proper swept AABB when the renderer lands.
+    auto blocked = [&](float nx, float ny, float nz) {
+        int bx = (int)floorf(nx), bz = (int)floorf(nz), by = (int)floorf(ny);
+        return solid(world.block(bx, by, bz)) || solid(world.block(bx, by + 1, bz));
+    };
+    if (!blocked(me.x + dx, me.y, me.z)) me.x += dx;
+    else if (me.on_ground && !blocked(me.x + dx, me.y + 1, me.z)) { me.x += dx; me.y += 1; }   // step up
+    if (!blocked(me.x, me.y, me.z + dz)) me.z += dz;
+    else if (me.on_ground && !blocked(me.x, me.y + 1, me.z + dz)) { me.z += dz; me.y += 1; }
+
+    if (in.jump && me.on_ground) me.vy = 0.42f;
+    me.vy -= 0.08f;
+    me.vy *= 0.98f;
+    float ny = me.y + me.vy;
+    int bx = (int)floorf(me.x), bz = (int)floorf(me.z);
+    if (me.vy < 0 && solid(world.block(bx, (int)floorf(ny), bz))) {
+        me.y = floorf(ny) + 1.0f; me.vy = 0; me.on_ground = true;
+    } else if (me.vy > 0 && solid(world.block(bx, (int)floorf(ny) + 2, bz))) {
+        me.vy = 0;
+    } else {
+        me.y = ny; me.on_ground = false;
+    }
+    if (me.y < -64) { me.y = 200; me.vy = 0; }   // fell out of the world before chunks arrived
+}
+
+bool Game::raycast(int* bx, int* by, int* bz, int* face) const {
+    float ox = me.x, oy = me.y + 1.62f, oz = me.z;
+    float dx = -sinf(me.yaw * DEG) * cosf(me.pitch * DEG);
+    float dy = -sinf(me.pitch * DEG);
+    float dz =  cosf(me.yaw * DEG) * cosf(me.pitch * DEG);
+    int lx = (int)floorf(ox), ly = (int)floorf(oy), lz = (int)floorf(oz);
+    for (float t = 0; t < 5.0f; t += 0.05f) {
+        int x = (int)floorf(ox + dx * t), y = (int)floorf(oy + dy * t), z = (int)floorf(oz + dz * t);
+        if (x == lx && y == ly && z == lz) continue;
+        if (solid(world.block(x, y, z))) {
+            *bx = x; *by = y; *bz = z;
+            *face = ly < y ? 0 : ly > y ? 1 : lz < z ? 2 : lz > z ? 3 : lx < x ? 4 : 5;
+            return true;
+        }
+        lx = x; ly = y; lz = z;
+    }
+    return false;
+}
+
+bool Game::frame(const PadInput& in, uint64_t now_us) {
+    now_us_ = now_us;
+    net.poll(&Game::on_frame, this);
+
+    NetState st = net.state();
+    if (st == NetState::Failed || st == NetState::Disconnected) return false;
+    if (!world.joined) return true;
+
+    if (!spawned_ || world.teleport_now) {
+        // Copy by value: packed structs can be unaligned, and an unaligned float
+        // pointer load is an alignment fault on the Vita's ARM VFP.
+        float sx = spawned_ ? world.last_state.x : world.welcome.x;
+        float sy = spawned_ ? world.last_state.y : world.welcome.y;
+        float sz = spawned_ ? world.last_state.z : world.welcome.z;
+        me.x = me.px = sx; me.y = me.py = sy; me.z = me.pz = sz;
+        if (spawned_) { me.yaw = world.last_state.yaw; me.pitch = world.last_state.pitch; }
+        me.vy = 0;
+        spawned_ = true;
+        world.teleport_now = false;
+    }
+
+    int steps = step.advance(now_us);
+    for (int i = 0; i < steps; i++) {
+        physics_tick(in);
+        vbp_input_t pkt;
+        pkt.seq = ++input_seq;
+        pkt.client_tick = (uint32_t)world.clock.now(now_us);
+        pkt.x = me.x; pkt.y = me.y; pkt.z = me.z;
+        pkt.yaw = me.yaw; pkt.pitch = me.pitch;
+        pkt.buttons = (in.jump ? VBP_BTN_JUMP : 0) | (in.sneak ? VBP_BTN_SNEAK : 0) |
+                      (in.sprint ? VBP_BTN_SPRINT : 0);
+        pkt.on_ground = me.on_ground;
+        net.send_input(pkt);
+    }
+
+    int bx, by, bz, face;
+    if ((in.attack_pressed || in.use_pressed) && raycast(&bx, &by, &bz, &face)) {
+        vbp_action_t a;
+        a.type = in.attack_pressed ? VBP_ACT_DIG_FINISH : VBP_ACT_PLACE;
+        a.x = bx; a.y = (int16_t)by; a.z = bz; a.face = (uint8_t)face; a.slot = 0;
+        net.send_action(a);
+    }
+
+    if (now_us - last_ping_us_ > 1000000) {
+        net.send_ping((uint32_t)(now_us / 1000));
+        last_ping_us_ = now_us;
+    }
+    return true;
+}

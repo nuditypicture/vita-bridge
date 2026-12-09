@@ -1,0 +1,86 @@
+// PS Vita entry point: network + world test harness (no renderer yet).
+// Reads ux0:data/vitabridge/config.txt  ->  "192.168.1.50 25570 PlayerName 5"
+// Logs to the debug console (PrincessLog / vitacompanion / psp2shell).
+#include <psp2/ctrl.h>
+#include <psp2/kernel/processmgr.h>
+#include <psp2/power.h>
+#include <stdio.h>
+#include <string.h>
+#include "game.h"
+#include "platform.h"
+
+// Homebrew heap. The default newlib heap is small; reserve what the game needs
+// up front so a big malloc can't fail later (the classic C2-12828-1 crash).
+// Keep total (this + textures + mesh buffers) well under the ~360 MB usable budget.
+extern "C" { int _newlib_heap_size_user = 192 * 1024 * 1024; }
+
+static float axis(uint8_t v) {               // 0..255 -> -1..1 with deadzone
+    float f = ((int)v - 128) / 127.0f;
+    if (f > -0.15f && f < 0.15f) return 0;
+    return f > 1 ? 1 : f < -1 ? -1 : f;
+}
+
+int main() {
+    char ip[32] = "192.168.1.50", name[17] = "VitaPlayer";
+    int port = VBP_DEFAULT_PORT, radius = 5;
+    if (FILE* f = fopen("ux0:data/vitabridge/config.txt", "r")) {
+        fscanf(f, "%31s %d %16s %d", ip, &port, name, &radius);
+        fclose(f);
+    }
+
+    scePowerSetArmClockFrequency(444);        // meshing chunks is CPU-bound
+    sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
+
+    int r = plat::net_init();
+    if (r < 0) { plat::log("net_init failed 0x%08X", r); sceKernelExitProcess(0); return 0; }
+
+    static Game game;                         // static: keep the big object off the stack
+    plat::log("connecting to %s:%d as %s (radius %d)", ip, port, name, radius);
+    game.connect(ip, (uint16_t)port, name, (uint8_t)radius);
+
+    SceCtrlData pad, old;
+    memset(&old, 0, sizeof(old));
+    uint64_t last_log = 0;
+
+    for (;;) {
+        sceCtrlPeekBufferPositive(0, &pad, 1);
+        if (pad.buttons & SCE_CTRL_START) break;
+
+        PadInput in;
+        in.move_fwd    = -axis(pad.ly);
+        in.move_strafe =  axis(pad.lx);
+        in.look_yaw    =  axis(pad.rx) * 180.0f;
+        in.look_pitch  =  axis(pad.ry) * 120.0f;
+        in.jump   = pad.buttons & SCE_CTRL_CROSS;
+        in.sneak  = pad.buttons & SCE_CTRL_CIRCLE;
+        in.sprint = pad.buttons & SCE_CTRL_L1;
+        in.attack_pressed = (pad.buttons & SCE_CTRL_RTRIGGER) && !(old.buttons & SCE_CTRL_RTRIGGER);
+        in.use_pressed    = (pad.buttons & SCE_CTRL_LTRIGGER) && !(old.buttons & SCE_CTRL_LTRIGGER);
+        old = pad;
+
+        uint64_t now = plat::time_us();
+        if (!game.frame(in, now)) {
+            plat::log("disconnected: %s", game.net.error_text());
+            break;
+        }
+
+        // Your renderer goes here: rebuild meshes for game.world.dirty_chunks(),
+        // draw remote entities at e.interp.sample(game.world.clock.render_tick(now)),
+        // draw the local player blended by game.step.alpha().
+        game.world.dirty_chunks().clear();
+
+        if (now - last_log > 1000000) {
+            last_log = now;
+            plat::log("pos %.1f %.1f %.1f | sections %u (dropped %u) | entities %u | ping %u ms | in %u KB",
+                      game.me.x, game.me.y, game.me.z, game.world.sections_loaded,
+                      game.world.sections_dropped, (unsigned)game.world.entities.size(),
+                      game.ping_ms, game.net.stats.bytes_in.load() / 1024);
+        }
+        plat::sleep_ms(16);                   // stand-in for vsync until there's a renderer
+    }
+
+    game.shutdown();
+    plat::net_term();
+    sceKernelExitProcess(0);
+    return 0;
+}
