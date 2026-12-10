@@ -113,6 +113,7 @@ const char* mob_skin_file(uint16_t t) {
         case VE_PIGZOMBIE: return "pigzombie.png"; case VE_PIG: return "pig.png";
         case VE_SHEEP: return "sheep.png";       case VE_COW: return "cow.png";
         case VE_CHICKEN: return "chicken.png";   case VE_PLAYER: return "DevSteve.png";
+        case VE_WOLF: return "wolf.png";
         default: return nullptr;
     }
 }
@@ -175,6 +176,23 @@ bool build_mob(uint16_t t, float x, float y, float z, float yaw_deg, float pitch
         add_part(c, P(26, 0, -1, 0, -3, 3, 5, 3,  1, 19, 1, b));
         add_part(c, P(24, 13, 0, 0, -3, 1, 4, 6, -4, 13, 0));
         add_part(c, P(24, 13, -1, 0, -3, 1, 4, 6, 4, 13, 0));
+        break; }
+
+
+    case VE_WOLF: {
+        // Java's wolf is built 1 px off-centre; +1 on every pivot x centres it.
+        add_part(c, P(0, 0, -3, -3, -2, 6, 6, 4, 0, 13.5f, -7, pitch));                // head
+        add_part(c, P(16, 14, -3, -5, 0, 2, 2, 1, 0, 13.5f, -7, pitch));               // ears
+        add_part(c, P(16, 14, 1, -5, 0, 2, 2, 1, 0, 13.5f, -7, pitch));
+        add_part(c, P(0, 10, -1.5f, 0, -5, 3, 3, 4, 0, 13.5f, -7, pitch));             // snout
+        add_part(c, P(18, 14, -4, -2, -3, 6, 9, 6, 1, 14, 2, PI_F / 2));               // body
+        add_part(c, P(21, 0, -4, -3, -3, 8, 6, 7, 0, 14, -3, PI_F / 2));               // mane
+        float a = cosf(sw) * 1.4f * amp, b = cosf(sw + PI_F) * 1.4f * amp;
+        add_part(c, P(0, 18, -1, 0, -1, 2, 8, 2, -1.5f, 16, 7, a));
+        add_part(c, P(0, 18, -1, 0, -1, 2, 8, 2,  1.5f, 16, 7, b));
+        add_part(c, P(0, 18, -1, 0, -1, 2, 8, 2, -1.5f, 16, -4, b));
+        add_part(c, P(0, 18, -1, 0, -1, 2, 8, 2,  1.5f, 16, -4, a));
+        add_part(c, P(9, 18, -1, 0, -1, 2, 8, 2, 0, 12, 8, PI_F / 5));                 // tail
         break; }
 
     case VE_SPIDER: {

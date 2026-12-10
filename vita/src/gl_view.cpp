@@ -175,7 +175,9 @@ void draw(Game& g, uint64_t now_us) {
         int cx = (int)(int32_t)(kv.first >> 32), cz = (int)(int32_t)(uint32_t)kv.first;
         float dx = cx * 16 + 8 - ex, dz = cz * 16 + 8 - ez, dist = sqrtf(dx * dx + dz * dz);
         if (dist > FAR_PLANE) continue;
-        if (dist > 24.0f && (dx * hx + dz * hz) / dist < 0.3f) continue;     // behind / far to the side
+        // Behind / far to the side. Skipped when looking steeply up or down: the horizontal
+        // direction means nothing then (this is what made the ground vanish when looking at the sky).
+        if (hl > 0.5f && dist > 24.0f && (dx * hx + dz * hz) / dist < 0.3f) continue;
         vis.push_back(&kv.second);
     }
 
