@@ -3,6 +3,7 @@
 #include <math.h>
 #include <unordered_map>
 #include "mesh.h"
+#include "mobmodel.h"
 #include "platform.h"
 #include "stb_image.h"
 
@@ -92,6 +93,41 @@ void draw_array(const MeshVert* v, int count) {
     glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(MeshVert), &v[0].r);
     glDrawArrays(GL_TRIANGLES, 0, count);
 }
+
+// ---- mob skins: ux0:data/vitabridge/mob/<name>.png, loaded on first use, cached ----
+struct MobTex { GLuint tex = 0; int w = 0, h = 0; bool tried = false; };
+MobTex g_mob[32];
+
+const MobTex* mob_tex(uint16_t type) {
+    if (type >= 32) return nullptr;
+    MobTex& m = g_mob[type];
+    if (!m.tried) {
+        m.tried = true;
+        const char* file = mob_skin_file(type);
+        if (file) {
+            char path[128];
+            snprintf(path, sizeof(path), "ux0:data/vitabridge/mob/%s", file);
+            int w = 0, h = 0, n = 0;
+            unsigned char* px = stbi_load(path, &w, &h, &n, 4);
+            if (!px && type == VE_PLAYER) px = stbi_load("ux0:data/vitabridge/mob/char.png", &w, &h, &n, 4);
+            if (px) {
+                glGenTextures(1, &m.tex);
+                glBindTexture(GL_TEXTURE_2D, m.tex);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                stbi_image_free(px);
+                m.w = w; m.h = h;
+                plat::log("mob skin %s loaded %dx%d", file, w, h);
+            } else {
+                plat::log("mob skin %s not found -> box", file);
+            }
+        }
+    }
+    return m.tex ? &m : nullptr;
+}
 } // namespace
 
 bool init() {
@@ -179,15 +215,38 @@ void draw(Game& g, uint64_t now_us) {
     if (g_textured) { glDisableClientState(GL_TEXTURE_COORD_ARRAY); glDisable(GL_TEXTURE_2D); }
     glDisable(GL_CULL_FACE);
 
-    // 4) other entities as coloured boxes
-    static std::vector<MeshVert> eb; eb.clear();
+    // 4) entities: textured models where a skin is available, coloured boxes otherwise
+    static std::vector<MeshVert> eb, grp[32];
+    eb.clear(); for (auto& v : grp) v.clear();
     double t = g.world.clock.render_tick(now_us);
+    double secs = (double)now_us / 1e6;
     for (auto& kv : g.world.entities) {
-        Snapshot s = kv.second.interp.sample(t);
-        uint32_t h = kv.second.vita_type * 2654435761u;
+        const RemoteEntity& re = kv.second;
+        Snapshot s = re.interp.sample(t), p = re.interp.sample(t - 1.0);
+        float dx = s.x - p.x, dz = s.z - p.z;
+        float speed = sqrtf(dx * dx + dz * dz);                         // blocks per tick
+        float amp = speed * 6.0f; if (amp > 1.0f) amp = 1.0f;
+        float phase = (float)(secs * 10.0) + (float)(re.eid & 15);
+        const MobTex* mt = mob_tex(re.vita_type);
+        if (mt && build_mob(re.vita_type, s.x, s.y, s.z, s.yaw, s.pitch, phase, amp, mt->w, mt->h, grp[re.vita_type])) continue;
+        uint32_t h = re.vita_type * 2654435761u;
         box(eb, s.x, s.y, s.z, 0.3f, 1.7f, 120 + ((h >> 8) & 127), 120 + ((h >> 16) & 127), 120 + ((h >> 24) & 127));
     }
     if (!eb.empty()) draw_array(eb.data(), (int)eb.size());
+    glEnable(GL_TEXTURE_2D);
+    glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+    glEnable(GL_ALPHA_TEST); glAlphaFunc(GL_GREATER, 0.5f);
+    for (int ty = 0; ty < 32; ty++) {
+        if (grp[ty].empty() || !g_mob[ty].tex) continue;
+        glBindTexture(GL_TEXTURE_2D, g_mob[ty].tex);
+        glVertexPointer(3, GL_FLOAT, sizeof(MeshVert), &grp[ty][0].x);
+        glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(MeshVert), &grp[ty][0].r);
+        glTexCoordPointer(2, GL_FLOAT, sizeof(MeshVert), &grp[ty][0].u);
+        glDrawArrays(GL_TRIANGLES, 0, (int)grp[ty].size());
+    }
+    glDisable(GL_ALPHA_TEST);
+    glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+    glDisable(GL_TEXTURE_2D);
     glDisableClientState(GL_COLOR_ARRAY);
     glDisableClientState(GL_VERTEX_ARRAY);
 
