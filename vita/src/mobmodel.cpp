@@ -10,6 +10,7 @@ struct Part {
     float px, py, pz;           // rotation point (model px)
     float rx, ry, rz;           // rotation (radians)
     bool mirror;
+    float grow;                 // inflate the box on every side (texture rect unchanged)
 };
 
 struct Ctx {
@@ -34,7 +35,7 @@ void rot(const Part& p, float& x, float& y, float& z) {
 }
 
 void add_part(const Ctx& c, const Part& p) {
-    float x0 = p.x, x1 = p.x + p.w, y0 = p.y, y1 = p.y + p.h, z0 = p.z, z1 = p.z + p.d;
+    float x0 = p.x - p.grow, x1 = p.x + p.w + p.grow, y0 = p.y - p.grow, y1 = p.y + p.h + p.grow, z0 = p.z - p.grow, z1 = p.z + p.d + p.grow;
     if (p.mirror) { float t = x0; x0 = x1; x1 = t; }
     float vx[8] = { x0, x1, x1, x0, x0, x1, x1, x0 };
     float vy[8] = { y0, y0, y1, y1, y0, y0, y1, y1 };
@@ -72,8 +73,8 @@ void add_part(const Ctx& c, const Part& p) {
 }
 
 Part P(float u, float v, float x, float y, float z, float w, float h, float d, float px, float py, float pz,
-       float rx = 0, float ry = 0, float rz = 0, bool mirror = false) {
-    return Part{ u, v, x, y, z, w, h, d, px, py, pz, rx, ry, rz, mirror };
+       float rx = 0, float ry = 0, float rz = 0, bool mirror = false, float grow = 0) {
+    return Part{ u, v, x, y, z, w, h, d, px, py, pz, rx, ry, rz, mirror, grow };
 }
 
 void biped(const Ctx& c, float swing, float amp, float pitch, bool arms_forward, bool thin) {
@@ -114,6 +115,7 @@ const char* mob_skin_file(uint16_t t) {
         case VE_SHEEP: return "sheep.png";       case VE_COW: return "cow.png";
         case VE_CHICKEN: return "chicken.png";   case VE_PLAYER: return "DevSteve.png";
         case VE_WOLF: return "wolf.png";
+        case VE_SHEEP_FUR: return "sheep_fur.png";
         default: return nullptr;
     }
 }
@@ -155,6 +157,16 @@ bool build_mob(uint16_t t, float x, float y, float z, float yaw_deg, float pitch
         add_part(c, P(0, 0, -3, -4, -6, 6, 6, 8, 0, 6, -8, pitch));
         add_part(c, P(28, 8, -4, -10, -7, 8, 16, 6, 0, 5, 2, PI_F / 2));
         quad_legs(c, sw, amp, 0, 16, 4, 12, 4, 3, 12, -5, 7);
+        break; }
+
+    case VE_SHEEP_FUR: {                       // wool layer: same pose as the sheep, boxes inflated
+        add_part(c, P(0, 0, -3, -4, -4, 6, 6, 6, 0, 6, -8, pitch, 0, 0, false, 0.6f));
+        add_part(c, P(28, 8, -4, -10, -7, 8, 16, 6, 0, 5, 2, PI_F / 2, 0, 0, false, 1.75f));
+        float a = cosf(sw) * 1.4f * amp, b = cosf(sw + PI_F) * 1.4f * amp;
+        add_part(c, P(0, 16, -2, 0, -2, 4, 6, 4, -3, 12,  7, a, 0, 0, false, 0.5f));
+        add_part(c, P(0, 16, -2, 0, -2, 4, 6, 4,  3, 12,  7, b, 0, 0, false, 0.5f));
+        add_part(c, P(0, 16, -2, 0, -2, 4, 6, 4, -3, 12, -5, b, 0, 0, false, 0.5f));
+        add_part(c, P(0, 16, -2, 0, -2, 4, 6, 4,  3, 12, -5, a, 0, 0, false, 0.5f));
         break; }
 
     case VE_COW: {

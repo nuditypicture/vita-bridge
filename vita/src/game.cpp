@@ -32,8 +32,9 @@ void Game::physics_tick(const PadInput& in) {
 
     float speed = (in.sprint ? 5.6f : in.sneak ? 1.3f : 4.3f) / 20.0f;   // blocks per tick
     float s = sinf(me.yaw * DEG), c = cosf(me.yaw * DEG);
-    float dx = (-s * in.move_fwd + c * in.move_strafe) * speed;
-    float dz = ( c * in.move_fwd + s * in.move_strafe) * speed;
+    // yaw 0 faces +Z (south); the player's right-hand side is (-cos, -sin) in (x, z).
+    float dx = (-s * in.move_fwd - c * in.move_strafe) * speed;
+    float dz = ( c * in.move_fwd - s * in.move_strafe) * speed;
 
     // Minimal AABB-less collision: feet + head cells. Good enough to walk terrain;
     // swap for a proper swept AABB when the renderer lands.

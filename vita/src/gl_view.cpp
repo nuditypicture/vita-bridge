@@ -230,7 +230,13 @@ void draw(Game& g, uint64_t now_us) {
         float amp = speed * 6.0f; if (amp > 1.0f) amp = 1.0f;
         float phase = (float)(secs * 10.0) + (float)(re.eid & 15);
         const MobTex* mt = mob_tex(re.vita_type);
-        if (mt && build_mob(re.vita_type, s.x, s.y, s.z, s.yaw, s.pitch, phase, amp, mt->w, mt->h, grp[re.vita_type])) continue;
+        if (mt && build_mob(re.vita_type, s.x, s.y, s.z, s.yaw, s.pitch, phase, amp, mt->w, mt->h, grp[re.vita_type])) {
+            if (re.vita_type == VE_SHEEP) {                                   // wool layer over the skin
+                const MobTex* ft = mob_tex(VE_SHEEP_FUR);
+                if (ft) build_mob(VE_SHEEP_FUR, s.x, s.y, s.z, s.yaw, s.pitch, phase, amp, ft->w, ft->h, grp[VE_SHEEP_FUR]);
+            }
+            continue;
+        }
         uint32_t h = re.vita_type * 2654435761u;
         box(eb, s.x, s.y, s.z, 0.3f, 1.7f, 120 + ((h >> 8) & 127), 120 + ((h >> 16) & 127), 120 + ((h >> 24) & 127));
     }
