@@ -12,6 +12,7 @@
 #include "platform.h"
 #include "map_view.h"
 #include "gl_view.h"
+#include "mobmodel.h"
 
 // Padding: vita-elf-create needs ~3.5 KB of free space after the code, and VitaSDK's link
 // script starts the data segment on a 64 KB boundary. If the code happens to end just
@@ -103,6 +104,14 @@ int main() {
                       game.me.x, game.me.y, game.me.z, game.world.sections_loaded,
                       game.world.sections_dropped, (unsigned)game.world.entities.size(),
                       game.ping_ms, game.net.stats.bytes_in.load() / 1024);
+            // Diagnostic: rotation the Vita holds for the first remote player (type 21).
+            for (auto& kv : game.world.entities) {
+                if (kv.second.vita_type != VE_PLAYER) continue;
+                const Snapshot& sn = kv.second.interp.s[kv.second.interp.head];
+                plat::log("player eid=%u yaw=%.1f pitch=%.1f at %.1f %.1f %.1f (snapshots %u)", kv.first,
+                          sn.yaw, sn.pitch, sn.x, sn.y, sn.z, (unsigned)kv.second.interp.count);
+                break;
+            }
         }
     }
 
