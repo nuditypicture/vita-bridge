@@ -27,6 +27,12 @@ static bool solid(uint8_t id) {
 void Game::physics_tick(const PadInput& in) {
     me.px = me.x; me.py = me.y; me.pz = me.z;
     float speed = (in.sprint ? 5.6f : in.sneak ? 1.3f : 4.3f) / 20.0f;   // blocks per tick
+    auto liquid_at = [&](float yy) {
+        uint8_t b = world.block((int)floorf(me.x), (int)floorf(yy), (int)floorf(me.z));
+        return b == 8 || b == 9 || b == 10 || b == 11;
+    };
+    const bool in_liquid = liquid_at(me.y + 0.1f) || liquid_at(me.y + 0.9f);
+    if (in_liquid) speed *= 0.45f;                                         // swimming is about half walking speed
     float s = sinf(me.yaw * DEG), c = cosf(me.yaw * DEG);
     // yaw 0 faces +Z (south); the player's right-hand side is (-cos, -sin) in (x, z).
     float dx = (-s * in.move_fwd - c * in.move_strafe) * speed;
@@ -47,10 +53,19 @@ void Game::physics_tick(const PadInput& in) {
             }
         return false;
     };
-    if (!blocked(me.x + dx, me.y, me.z)) me.x += dx;
-    if (!blocked(me.x, me.y, me.z + dz)) me.z += dz;
+    bool hit_wall = false;
+    if (!blocked(me.x + dx, me.y, me.z)) me.x += dx; else hit_wall = true;
+    if (!blocked(me.x, me.y, me.z + dz)) me.z += dz; else hit_wall = true;
 
-    if (in.jump && me.on_ground) me.vy = 0.42f;
+    if (in_liquid) {
+        // Same numbers as the real game: vertical drag 0.8 and weak gravity, jump swims up, sneak sinks,
+        // and pushing against a ledge while holding jump hops you out.
+        if (in.jump) me.vy += 0.04f;
+        if (in.sneak) me.vy -= 0.04f;
+        if (in.jump && hit_wall && !liquid_at(me.y + 1.6f)) me.vy = 0.3f;
+    } else if (in.jump && me.on_ground) {
+        me.vy = 0.42f;
+    }
     float ny = me.y + me.vy;
     // Vertical collision uses the same 0.6-wide footprint as the server's player box (all four
     // corners), otherwise the server thinks we are standing on an edge we are already falling past
@@ -68,7 +83,8 @@ void Game::physics_tick(const PadInput& in) {
     } else {
         me.y = ny; me.on_ground = false;
     }
-    me.vy = (me.vy - 0.08f) * 0.98f;     // gravity applies after the move, like the real game (jump peaks at 1.25 blocks)
+    if (in_liquid) me.vy = me.vy * 0.8f - 0.02f;
+    else me.vy = (me.vy - 0.08f) * 0.98f;     // gravity applies after the move, like the real game (jump peaks at 1.25 blocks)
     if (me.y < -64) { me.y = 200; me.vy = 0; }   // fell out of the world before chunks arrived
 }
 
@@ -150,6 +166,11 @@ bool Game::frame(const PadInput& in_raw, uint64_t now_us) {
         net.send_input(pkt);
     }
 
+    if (in.drop) {
+        vbp_action_t a; memset(&a, 0, sizeof(a));
+        a.type = VBP_ACT_DROP; a.slot = (uint8_t)(in.drop == 2 ? 1 : 0);
+        net.send_action(a);
+    }
     if (in.slot_delta) {
         slot = (slot + in.slot_delta + 9) % 9;
         vbp_action_t a; memset(&a, 0, sizeof(a));

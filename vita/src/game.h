@@ -9,6 +9,7 @@ struct PadInput {
     float look_yaw = 0, look_pitch = 0;    // degrees per second
     bool jump = false, sneak = false, sprint = false;
     bool attack_pressed = false, use_pressed = false;   // edge-triggered
+    int drop = 0;                                        // 1 = drop one item, 2 = drop the stack (d-pad down / up)
     int slot_delta = 0;                                  // -1 / +1 from the d-pad (edge-triggered)
 };
 

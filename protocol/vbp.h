@@ -74,7 +74,8 @@ enum {
     VBP_ACT_DIG_FINISH = 2,
     VBP_ACT_PLACE      = 3,
     VBP_ACT_SELECT_SLOT= 4,
-    VBP_ACT_RESPAWN    = 5
+    VBP_ACT_RESPAWN    = 5,
+    VBP_ACT_DROP       = 6      /* slot field: 0 = drop one, 1 = drop whole stack */
 };
 
 #if defined(__GNUC__)
