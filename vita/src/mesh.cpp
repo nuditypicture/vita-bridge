@@ -49,6 +49,12 @@ void init_tables() {
     T1(67, 16); T1(73, 51); T1(74, 51); T1(78, 66); T1(79, 67); T1(80, 66); T(81, 69, 71, 70);
     T1(82, 72); T(84, 75, 74, 74); T(86, 102, 102, 118); T1(87, 103); T1(88, 104); T1(89, 105);
     T(91, 102, 102, 118); T1(97, 1); T1(108, 7); T1(125, 4); T1(126, 4); T(128, 176, 192, 192);
+    // Block variants: the proxy folds metadata into ids 226..255 (see proxy/blockmap.py).
+    T(226, 21, 21, 116); T(227, 21, 21, 117); T(228, 21, 21, 153); T(229, 329, 329, 328); T(230, 345, 345, 344);   // logs
+    T1(231, 133, 3); T1(232, 53, 4); T1(233, 53, 2); T1(234, 53, 5); T1(235, 53, 6);                              // leaves
+    T1(236, 198); T1(237, 214); T1(238, 199); T1(239, 330); T1(240, 346);                                          // planks
+    { const int wool[15] = { 210, 194, 178, 162, 146, 130, 114, 225, 209, 193, 177, 161, 145, 129, 113 };      // meta 1..15
+      for (int i = 0; i < 15; i++) T1(241 + i, wool[i]); }
     const int skip[] = { 6,26,27,28,29,30,31,32,33,34,36,37,38,39,40,50,51,55,59,63,64,65,66,68,69,70,71,72,75,76,77,83,
                          85,90,92,93,94,96,101,102,104,105,106,107,111,113,115,117,127,131,132,139,140,141,142,143,144,
                          145,147,148,149,150,157,160,171,175,176,178,183,184,185,186,187,188,189,190,191,192,193,194,
@@ -138,8 +144,13 @@ void build_column_mesh(const World& w, int cx, int cz, ColumnMesh& out) {
                 tile = face_tile(bt, fi);
                 if (tile == 255) { tile = 1; cr = r * 255.0f / 125; cg = g * 255.0f / 125; cb = b * 255.0f / 125; }  // no tile: tinted stone
                 else { cr = cg = cb = 255; }
-                bool tint = (bt.tint == 1 && fi == 0) || bt.tint == 2;     // grass: top only; leaves: all sides
-                if (tint) { if (bt.tint == 1) { cr = 145; cg = 189; cb = 89; } else { cr = 100; cg = 170; cb = 60; } }
+                bool tint = (bt.tint == 1 && fi == 0) || bt.tint >= 2;     // grass: top only; leaves: all sides
+                if (tint) { if (bt.tint == 1) { cr = 145; cg = 189; cb = 89; }
+                    else if (bt.tint == 3) { cr = 97;  cg = 153; cb = 97; }       // spruce
+                    else if (bt.tint == 4) { cr = 128; cg = 167; cb = 85; }       // birch
+                    else if (bt.tint == 5) { cr = 140; cg = 175; cb = 50; }       // acacia
+                    else if (bt.tint == 6) { cr = 75;  cg = 135; cb = 45; }       // dark oak
+                    else { cr = 100; cg = 170; cb = 60; } }
                 u0 = (float)(tile % 16) / 16.0f; v0 = (float)(tile / 16) / (float)g_rows;
             }
             float k = f.shade * noise;
