@@ -59,6 +59,8 @@ void init_tables() {
 inline int face_tile(const BT& b, int face) { return face == 0 ? b.top : face == 1 ? b.bot : b.side; }
 } // namespace
 
+static int g_rows = 16;   // atlas height in 16px tile rows (16 = classic 256x256, 32 = 256x512)
+void mesh_set_atlas_rows(int rows) { g_rows = rows < 16 ? 16 : rows; }
 void mesh_set_textured(bool on) { g_textured = on; init_tables(); }
 
 namespace {
@@ -138,7 +140,7 @@ void build_column_mesh(const World& w, int cx, int cz, ColumnMesh& out) {
                 else { cr = cg = cb = 255; }
                 bool tint = (bt.tint == 1 && fi == 0) || bt.tint == 2;     // grass: top only; leaves: all sides
                 if (tint) { if (bt.tint == 1) { cr = 145; cg = 189; cb = 89; } else { cr = 100; cg = 170; cb = 60; } }
-                u0 = (float)(tile % 16) / 16.0f; v0 = (float)(tile / 16) / 16.0f;
+                u0 = (float)(tile % 16) / 16.0f; v0 = (float)(tile / 16) / (float)g_rows;
             }
             float k = f.shade * noise;
             uint8_t pr = (uint8_t)(cr * k > 255 ? 255 : cr * k), pg = (uint8_t)(cg * k > 255 ? 255 : cg * k), pb = (uint8_t)(cb * k > 255 ? 255 : cb * k);
@@ -152,7 +154,7 @@ void build_column_mesh(const World& w, int cx, int cz, ColumnMesh& out) {
                 if (f.dy != 0) { u = px; v = (f.dy > 0) ? pz : 1.0f - pz; }
                 else { float d = rxv * px + rzv * pz; u = (rxv + rzv) > 0 ? d : 1.0f + d; v = 1.0f - py; }
                 q[i] = { (float)(ox + x) + px, (float)y + py, (float)(oz + z) + pz, pr, pg, pb, ca,
-                         u0 + (INSET + u * (1 - 2 * INSET)) / 16.0f, v0 + (INSET + v * (1 - 2 * INSET)) / 16.0f };
+                         u0 + (INSET + u * (1 - 2 * INSET)) / 16.0f, v0 + (INSET + v * (1 - 2 * INSET)) / (float)g_rows };
             }
             std::vector<MeshVert>& dst = (ca < 255) ? water : out.v;
             dst.push_back(q[0]); dst.push_back(q[1]); dst.push_back(q[2]);

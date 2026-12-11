@@ -23,9 +23,11 @@ bool g_textured = false, g_cull = true;
 // Loads the user's own terrain.png from the Vita (never shipped in the VPK or the repo).
 bool load_atlas() {
     int w = 0, h = 0, n = 0;
-    unsigned char* px = stbi_load("ux0:data/vitabridge/terrain.png", &w, &h, &n, 4);
+    unsigned char* px = stbi_load("ux0:data/vitabridge/terrain2.png", &w, &h, &n, 4);   // bigger atlas if present
+    if (!px) px = stbi_load("ux0:data/vitabridge/terrain.png", &w, &h, &n, 4);
     if (!px) { plat::log("terrain.png not found/readable in ux0:data/vitabridge -> flat colours (%s)", stbi_failure_reason()); return false; }
-    plat::log("terrain.png loaded %dx%d", w, h);
+    plat::log("terrain atlas loaded %dx%d", w, h);
+    mesh_set_atlas_rows(h / 16);
     glGenTextures(1, &g_atlas);
     glBindTexture(GL_TEXTURE_2D, g_atlas);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);

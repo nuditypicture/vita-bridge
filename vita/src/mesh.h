@@ -16,6 +16,7 @@ struct ColumnMesh {
 // Call once before building meshes. true = vertices carry atlas UVs and a tint colour;
 // false = flat per-block colours (used when terrain.png is missing).
 void mesh_set_textured(bool on);
+void mesh_set_atlas_rows(int rows);   // call before building meshes; default 16
 void block_rgb(uint8_t id, int& r, int& g, int& b);
 bool block_is_liquid(uint8_t id);
 void build_column_mesh(const World& w, int cx, int cz, ColumnMesh& out);
