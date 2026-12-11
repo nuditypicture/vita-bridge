@@ -38,14 +38,21 @@ void Game::physics_tick(const PadInput& in) {
 
     // Minimal AABB-less collision: feet + head cells. Good enough to walk terrain;
     // swap for a proper swept AABB when the renderer lands.
+    // Player is 0.6 wide: test the four bottom corners so we never end up inside a block's edge.
+    // No automatic step-up: like the real game you jump onto a block (the old 1-block teleport
+    // made the server rubber-band us, which looked like lag next to walls).
+    const float R = 0.3f;
     auto blocked = [&](float nx, float ny, float nz) {
-        int bx = (int)floorf(nx), bz = (int)floorf(nz), by = (int)floorf(ny);
-        return solid(world.block(bx, by, bz)) || solid(world.block(bx, by + 1, bz));
+        int by = (int)floorf(ny);
+        for (int sx = -1; sx <= 1; sx += 2)
+            for (int sz = -1; sz <= 1; sz += 2) {
+                int bx = (int)floorf(nx + sx * R), bz = (int)floorf(nz + sz * R);
+                if (solid(world.block(bx, by, bz)) || solid(world.block(bx, by + 1, bz))) return true;
+            }
+        return false;
     };
     if (!blocked(me.x + dx, me.y, me.z)) me.x += dx;
-    else if (me.on_ground && !blocked(me.x + dx, me.y + 1, me.z)) { me.x += dx; me.y += 1; }   // step up
     if (!blocked(me.x, me.y, me.z + dz)) me.z += dz;
-    else if (me.on_ground && !blocked(me.x, me.y + 1, me.z + dz)) { me.z += dz; me.y += 1; }
 
     if (in.jump && me.on_ground) me.vy = 0.42f;
     me.vy -= 0.08f;
