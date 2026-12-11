@@ -55,17 +55,24 @@ void Game::physics_tick(const PadInput& in) {
     if (!blocked(me.x, me.y, me.z + dz)) me.z += dz;
 
     if (in.jump && me.on_ground) me.vy = 0.42f;
-    me.vy -= 0.08f;
-    me.vy *= 0.98f;
     float ny = me.y + me.vy;
-    int bx = (int)floorf(me.x), bz = (int)floorf(me.z);
-    if (me.vy < 0 && solid(world.block(bx, (int)floorf(ny), bz))) {
+    // Vertical collision uses the same 0.6-wide footprint as the server's player box (all four
+    // corners), otherwise the server thinks we are standing on an edge we are already falling past
+    // and snaps us back, which feels like lag.
+    auto column_solid = [&](int yy) {
+        for (int sx = -1; sx <= 1; sx += 2)
+            for (int sz = -1; sz <= 1; sz += 2)
+                if (solid(world.block((int)floorf(me.x + sx * R), yy, (int)floorf(me.z + sz * R)))) return true;
+        return false;
+    };
+    if (me.vy < 0 && column_solid((int)floorf(ny))) {
         me.y = floorf(ny) + 1.0f; me.vy = 0; me.on_ground = true;
-    } else if (me.vy > 0 && solid(world.block(bx, (int)floorf(ny) + 2, bz))) {
+    } else if (me.vy > 0 && column_solid((int)floorf(ny) + 2)) {
         me.vy = 0;
     } else {
         me.y = ny; me.on_ground = false;
     }
+    me.vy = (me.vy - 0.08f) * 0.98f;     // gravity applies after the move, like the real game (jump peaks at 1.25 blocks)
     if (me.y < -64) { me.y = 200; me.vy = 0; }   // fell out of the world before chunks arrived
 }
 
