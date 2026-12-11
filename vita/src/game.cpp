@@ -91,8 +91,19 @@ bool Game::raycast(int* bx, int* by, int* bz, int* face) const {
     return false;
 }
 
-bool Game::frame(const PadInput& in, uint64_t now_us) {
+bool Game::frame(const PadInput& in_raw, uint64_t now_us) {
     now_us_ = now_us;
+    PadInput in = in_raw;
+    if (dead()) {                                  // dead: no walking or digging; X asks for a respawn
+        bool respawn = in_raw.jump && !jump_prev_;
+        in = PadInput();
+        if (respawn) {
+            vbp_action_t a; memset(&a, 0, sizeof(a));
+            a.type = VBP_ACT_RESPAWN;
+            net.send_action(a);
+        }
+    }
+    jump_prev_ = in_raw.jump;
     net.poll(&Game::on_frame, this);
 
     NetState st = net.state();

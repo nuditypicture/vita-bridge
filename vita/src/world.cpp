@@ -141,6 +141,17 @@ bool World::handle(uint8_t type, const uint8_t* p, uint16_t len, uint64_t now_us
         return true;
     }
 
+    case VBP_S_HOTBAR: {
+        if (len < 45) return false;
+        for (int i = 0; i < 9; i++) {
+            const uint8_t* q = p + i * 5;
+            hotbar[i].id = (uint16_t)(q[0] | (q[1] << 8));
+            hotbar[i].count = q[2];
+            hotbar[i].dmg = (uint16_t)(q[3] | (q[4] << 8));
+        }
+        return true;
+    }
+
     case VBP_S_ENTITY_ITEM: {
         uint32_t eid; uint16_t item, dmg;
         if (!rd(p, end, eid) || !rd(p, end, item) || !rd(p, end, dmg)) return false;

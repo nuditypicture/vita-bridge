@@ -47,7 +47,8 @@ enum {
     VBP_S_CHAT           = 0x8A, /* u8 len, utf8[len]                                  */
     VBP_S_KICK           = 0x8B, /* u8 len, utf8[len]  (connection closes after)       */
     VBP_S_PONG           = 0x8C, /* u32 client_time_ms, u32 server_tick                */
-    VBP_S_ENTITY_ITEM    = 0x8D  /* u32 eid, u16 item_id, u16 damage (dropped item stacks) */
+    VBP_S_ENTITY_ITEM    = 0x8D, /* u32 eid, u16 item_id, u16 damage (dropped item stacks) */
+    VBP_S_HOTBAR         = 0x8E  /* 9 x { u16 item_id, u8 count, u16 damage } (id 0 = empty) */
 };
 
 /* Chunk section encodings (VBP_S_CHUNK_SECTION.enc) */
@@ -72,7 +73,8 @@ enum {
     VBP_ACT_DIG_CANCEL = 1,
     VBP_ACT_DIG_FINISH = 2,
     VBP_ACT_PLACE      = 3,
-    VBP_ACT_SELECT_SLOT= 4
+    VBP_ACT_SELECT_SLOT= 4,
+    VBP_ACT_RESPAWN    = 5
 };
 
 #if defined(__GNUC__)

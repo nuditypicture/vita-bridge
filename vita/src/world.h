@@ -47,6 +47,8 @@ public:
     std::unordered_map<uint32_t, RemoteEntity> entities;
     char last_chat[256] = {0};
     struct ChatLine { char text[128]; uint64_t at_us; };
+    struct HotSlot { uint16_t id; uint8_t count; uint16_t dmg; };
+    HotSlot hotbar[9] = {};
     ChatLine chat[6] = {};              // newest at chat[0]
 
 

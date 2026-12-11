@@ -4,6 +4,7 @@
 #include <unordered_map>
 #include "mesh.h"
 #include "mobmodel.h"
+#include "itemicon.h"
 #include "platform.h"
 #include "stb_image.h"
 
@@ -18,6 +19,7 @@ std::unordered_map<uint64_t, GpuMesh> g_mesh;
 std::vector<uint64_t> g_pending;
 ColumnMesh g_tmp;
 GLuint g_atlas = 0;
+int g_atlas_w = 256, g_atlas_h = 256;
 bool g_textured = false, g_cull = true;
 
 // Loads the user's own terrain.png from the Vita (never shipped in the VPK or the repo).
@@ -28,6 +30,7 @@ bool load_atlas() {
     if (!px) { plat::log("terrain.png not found/readable in ux0:data/vitabridge -> flat colours (%s)", stbi_failure_reason()); return false; }
     plat::log("terrain atlas loaded %dx%d", w, h);
     mesh_set_atlas_rows(h / 16);
+    g_atlas_w = w; g_atlas_h = h;
     glGenTextures(1, &g_atlas);
     glBindTexture(GL_TEXTURE_2D, g_atlas);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
@@ -111,7 +114,7 @@ void item_cube(std::vector<MeshVert>& out, float cx, float cy, float cz, float h
 
 // ---------------------------------------------------------------- HUD (hearts, food, hotbar, text)
 struct Tex2D { GLuint id = 0; int w = 0, h = 0; bool tried = false; };
-Tex2D g_icons, g_gui, g_font;
+Tex2D g_icons, g_gui, g_font, g_items, g_sun, g_moon;
 uint8_t g_gw[256];                       // glyph widths from the font sheet (23x20 grid of 8x8 cells)
 
 bool load_tex2d(Tex2D& t, const char* path, bool font = false) {
@@ -198,6 +201,42 @@ void draw_hud(Game& g, uint64_t now_us, float W, float H) {
             else if (food == i * 2 + 1) spr(vi, g_icons, 61, 27, 9, 9, fx, hy, 9 * S, 9 * S);
         }
     }
+    load_tex2d(g_items, "ux0:data/vitabridge/items.png");
+    static std::vector<MeshVert> va, vit, vd;
+    va.clear(); vit.clear(); vd.clear();
+    Tex2D at; at.id = g_atlas; at.w = g_atlas_w; at.h = g_atlas_h;
+    const float ts_px = g_atlas_w / 16.0f;
+    for (int i = 0; i < 9; i++) {
+        const auto& hs = g.world.hotbar[i];
+        if (!hs.id) continue;
+        float ix = x0 + (i * 20 + 3) * S, iy = y0 + 3 * S;
+        int tt, tb, ts, cr, cg, cb, row, col;
+        if (hs.id < 256) {
+            if (g_atlas && mesh_item_block((uint8_t)hs.id, tt, tb, ts, cr, cg, cb))
+                spr(va, at, (ts % 16) * ts_px, (ts / 16) * ts_px, ts_px, ts_px, ix, iy, 16 * S, 16 * S, (uint8_t)cr, (uint8_t)cg, (uint8_t)cb);
+        } else if (g_items.id && item_icon(hs.id, hs.dmg, row, col)) {
+            spr(vit, g_items, col * 16.0f, row * 16.0f, 16, 16, ix, iy, 16 * S, 16 * S);
+        }
+    }
+    if (g.dead()) {                                                           // red wash over the whole screen (colour only, no texture)
+        MeshVert a{0, 0, 0, 150, 0, 0, 110, 0, 0}, b{(float)W, 0, 0, 150, 0, 0, 110, 0, 0},
+                 c{(float)W, (float)H, 0, 150, 0, 0, 110, 0, 0}, d{0, (float)H, 0, 150, 0, 0, 110, 0, 0};
+        vd.push_back(a); vd.push_back(b); vd.push_back(c); vd.push_back(a); vd.push_back(c); vd.push_back(d);
+    }
+    if (have_font) {
+        for (int i = 0; i < 9; i++) {
+            const auto& hs = g.world.hotbar[i];
+            if (!hs.id || hs.count < 2) continue;
+            char cb2[8]; snprintf(cb2, sizeof(cb2), "%d", hs.count);
+            float tx = x0 + (i * 20 + 19) * S - text_width(cb2, S) + S, ty = y0 + 12 * S;
+            text(vf, cb2, tx, ty, S);
+        }
+        if (g.dead()) {
+            const char* t1 = "You died!"; const char* t2 = "Press X to respawn";
+            text(vf, t1, (W - text_width(t1, 6)) / 2, H / 2 - 70, 6);
+            text(vf, t2, (W - text_width(t2, 3)) / 2, H / 2 + 10, 3);
+        }
+    }
     if (have_font) {
         char buf[96];
         static uint64_t last_us = 0; static float fps = 0;
@@ -228,8 +267,46 @@ void draw_hud(Game& g, uint64_t now_us, float W, float H) {
         glTexCoordPointer(2, GL_FLOAT, sizeof(MeshVert), &v[0].u);
         glDrawArrays(GL_TRIANGLES, 0, (int)v.size());
     };
-    flush(vg, g_gui); flush(vi, g_icons); flush(vf, g_font);
+    flush(vg, g_gui); flush(vi, g_icons);
+    { Tex2D at2; at2.id = g_atlas; at2.w = g_atlas_w; at2.h = g_atlas_h; flush(va, at2); }
+    flush(vit, g_items);
+    glDisable(GL_TEXTURE_2D);
+    if (!vd.empty()) { glVertexPointer(3, GL_FLOAT, sizeof(MeshVert), &vd[0].x); glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(MeshVert), &vd[0].r); glDrawArrays(GL_TRIANGLES, 0, (int)vd.size()); }
+    glEnable(GL_TEXTURE_2D);
+    flush(vf, g_font);
     glDisable(GL_BLEND); glDisableClientState(GL_TEXTURE_COORD_ARRAY); glDisable(GL_TEXTURE_2D);
+}
+
+// Flat item icon standing in the world, spinning, visible from both sides. (row, col) in items.png.
+void item_sprite(std::vector<MeshVert>& out, float cx, float cy, float cz, float hw, float spin, int row, int col) {
+    const float c = cosf(spin), sn = sinf(spin);
+    const float u0 = col / 16.0f, v0 = row / 16.0f, u1 = u0 + 1 / 16.0f, v1 = v0 + 1 / 16.0f;
+    auto v = [&](float lx, float ly, float u, float vv) {
+        return MeshVert{ cx + lx * c, cy + hw + ly, cz + lx * sn, 255, 255, 255, 255, u, vv };
+    };
+    MeshVert a = v(-hw, -hw, u0, v1), b = v(hw, -hw, u1, v1), cc = v(hw, hw, u1, v0), d = v(-hw, hw, u0, v0);
+    out.push_back(a); out.push_back(b); out.push_back(cc); out.push_back(a); out.push_back(cc); out.push_back(d);
+    out.push_back(b); out.push_back(a); out.push_back(d); out.push_back(b); out.push_back(d); out.push_back(cc);
+}
+
+// Sun and moon: flat squares far away along the sun's arc, drawn first with no depth writes.
+void draw_sky_bodies(const Tex2D& tex, float ex, float ey, float ez, float angle, float size) {
+    if (!tex.id) return;
+    float dx = -sinf(angle), dy = cosf(angle);
+    float ux = 0, uy = 0, uz = 1;                        // along the z axis
+    float vx = dy, vy = -dx;                             // perpendicular to (dir, u)
+    float cx = ex + dx * 90, cy = ey + dy * 90, cz = ez;
+    MeshVert q[4] = {
+        { cx - ux * size - vx * size, cy - vy * size, cz - uz * size, 255, 255, 255, 255, 0, 1 },
+        { cx - ux * size + vx * size, cy + vy * size, cz - uz * size, 255, 255, 255, 255, 1, 1 },
+        { cx + ux * size + vx * size, cy + vy * size, cz + uz * size, 255, 255, 255, 255, 1, 0 },
+        { cx + ux * size - vx * size, cy - vy * size, cz + uz * size, 255, 255, 255, 255, 0, 0 } };
+    MeshVert t[6] = { q[0], q[1], q[2], q[0], q[2], q[3] };
+    glBindTexture(GL_TEXTURE_2D, tex.id);
+    glVertexPointer(3, GL_FLOAT, sizeof(MeshVert), &t[0].x);
+    glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(MeshVert), &t[0].r);
+    glTexCoordPointer(2, GL_FLOAT, sizeof(MeshVert), &t[0].u);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
 }
 
 void box(std::vector<MeshVert>& out, float cx, float y0, float cz, float hw, float h, uint8_t r, uint8_t g, uint8_t b) {
@@ -322,10 +399,25 @@ void draw(Game& g, uint64_t now_us) {
     float yaw = g.me.yaw * 3.14159265f / 180.0f, pit = g.me.pitch * 3.14159265f / 180.0f;
     float fx = -sinf(yaw) * cosf(pit), fy = -sinf(pit), fz = cosf(yaw) * cosf(pit);
 
+    // Sky: time of day (0 = dawn, 6000 = noon, 12000 = dusk, 18000 = midnight)
+    uint32_t dt = g.world.day_time ? (uint32_t)(g.world.day_time % 24000u) : 6000u;
+    float sun_a = ((float)dt - 6000.0f) / 24000.0f * 6.2831853f;       // 0 = overhead
+    float bright = cosf(sun_a) * 2.0f + 0.5f; if (bright < 0) bright = 0; if (bright > 1) bright = 1;
     glViewport(0, 0, W, H);
+    glClearColor(0.01f + 0.54f * bright, 0.02f + 0.70f * bright, 0.06f + 0.94f * bright, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     perspective(FOV_DEG, (float)W / H, NEAR_PLANE, FAR_PLANE);
     look(ex, ey, ez, fx, fy, fz, yaw);
+    if (g_sun.tried == false) { load_tex2d(g_sun, "ux0:data/vitabridge/sun.png"); load_tex2d(g_moon, "ux0:data/vitabridge/moon.png"); }
+    if (g_sun.id || g_moon.id) {
+        glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE);
+        glEnable(GL_TEXTURE_2D); glEnableClientState(GL_VERTEX_ARRAY); glEnableClientState(GL_COLOR_ARRAY); glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+        glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+        draw_sky_bodies(g_sun, ex, ey, ez, sun_a, 14.0f);
+        draw_sky_bodies(g_moon, ex, ey, ez, sun_a + 3.1415927f, 12.0f);
+        glDisable(GL_BLEND); glDisableClientState(GL_TEXTURE_COORD_ARRAY); glDisable(GL_TEXTURE_2D);
+        glEnable(GL_DEPTH_TEST);
+    }
 
     // 3) visible columns, nearest-agnostic (depth buffer sorts opaque)
     std::vector<const GpuMesh*> vis;
@@ -378,8 +470,9 @@ void draw(Game& g, uint64_t now_us) {
 
     // 4) entities: textured models where a skin is available, coloured boxes otherwise
     static std::vector<MeshVert> eb, grp[32];
-    static std::vector<MeshVert> ib;
-    ib.clear();
+    static std::vector<MeshVert> ib, isb;
+    ib.clear(); isb.clear();
+    load_tex2d(g_items, "ux0:data/vitabridge/items.png");
     eb.clear(); for (auto& v : grp) v.clear();
     double t = g.world.clock.render_tick(now_us);
     double secs = (double)now_us / 1e6;
@@ -400,9 +493,11 @@ void draw(Game& g, uint64_t now_us) {
         }
         if (re.vita_type == VE_ITEM) {                                    // dropped item: small spinning cube
             float bob = 0.18f + 0.06f * sinf((float)(secs * 2.5) + (float)(re.eid & 15));
-            int tt, tb2, ts, cr, cg, cb;
+            int tt, tb2, ts, cr, cg, cb, ir = 0, ic = 0;
             if (g_textured && re.item_id > 0 && re.item_id < 256 && mesh_item_block((uint8_t)re.item_id, tt, tb2, ts, cr, cg, cb)) {
                 item_cube(ib, s.x, s.y + bob, s.z, 0.14f, (float)(secs * 1.6) + (float)(re.eid & 15), tt, tb2, ts, cr, cg, cb);
+            } else if (re.item_id >= 256 && g_items.id && item_icon(re.item_id, re.item_dmg, ir, ic)) {
+                item_sprite(isb, s.x, s.y + bob, s.z, 0.16f, (float)(secs * 1.6) + (float)(re.eid & 15), ir, ic);
             } else {
                 uint32_t hh = (re.item_id ? re.item_id : 7) * 2654435761u;
                 box(eb, s.x, s.y + bob, s.z, 0.12f, 0.24f, 140 + ((hh >> 8) & 100), 140 + ((hh >> 16) & 100), 140 + ((hh >> 24) & 100));
@@ -430,6 +525,15 @@ void draw(Game& g, uint64_t now_us) {
         glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(MeshVert), &ib[0].r);
         glTexCoordPointer(2, GL_FLOAT, sizeof(MeshVert), &ib[0].u);
         glDrawArrays(GL_TRIANGLES, 0, (int)ib.size());
+    }
+    if (!isb.empty() && g_items.id) {                                      // flat item icons (tools, food, ...)
+        glEnable(GL_TEXTURE_2D); glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+        glEnable(GL_ALPHA_TEST); glAlphaFunc(GL_GREATER, 0.5f);
+        glBindTexture(GL_TEXTURE_2D, g_items.id);
+        glVertexPointer(3, GL_FLOAT, sizeof(MeshVert), &isb[0].x);
+        glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(MeshVert), &isb[0].r);
+        glTexCoordPointer(2, GL_FLOAT, sizeof(MeshVert), &isb[0].u);
+        glDrawArrays(GL_TRIANGLES, 0, (int)isb.size());
     }
     glDisable(GL_ALPHA_TEST);
     glDisableClientState(GL_TEXTURE_COORD_ARRAY);

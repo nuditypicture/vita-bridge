@@ -36,6 +36,7 @@ add_executable(${PROJECT_NAME}
   src/map_view.cpp
   src/mesh.cpp
   src/mobmodel.cpp
+  src/itemicon.cpp
   src/gl_view.cpp
   src/stb_impl.cpp
 )

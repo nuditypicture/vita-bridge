@@ -23,7 +23,8 @@ public:
     Game() : world(3072) {}
     bool connect(const char* ip, uint16_t port, const char* name, uint8_t radius);
     // Run once per rendered frame. Returns false once the connection has ended.
-    bool frame(const PadInput& in, uint64_t now_us);
+    bool frame(const PadInput& in_raw, uint64_t now_us);
+    bool dead() const { return spawned_ && world.last_state.server_tick != 0 && world.last_state.health == 0; }
     void shutdown() { net.stop(); }
 
     NetClient net;
@@ -41,4 +42,5 @@ private:
     bool raycast(int* bx, int* by, int* bz, int* face) const;
     uint64_t now_us_ = 0, last_ping_us_ = 0;
     bool spawned_ = false;
+    bool jump_prev_ = false;
 };
