@@ -47,8 +47,8 @@ def test_blockmap():
     bm = BlockMap(BM)
     assert bm.block(0) == 0 and bm.block(1) == 1
     assert bm.block(31) == 0           # tall grass stripped
-    assert bm.block(250) == 1          # unknown -> fallback, never air
-    assert bm.section(bytes([31, 1, 250]) + bytes(4093))[:3] == bytes([0, 1, 1])
+    assert bm.block(225) == 1          # unknown -> fallback, never air
+    assert bm.section(bytes([31, 1, 225]) + bytes(4093))[:3] == bytes([0, 1, 1])
 
 
 def test_radius_clamp():
