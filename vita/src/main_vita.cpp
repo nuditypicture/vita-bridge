@@ -19,7 +19,7 @@
 // short of one, the "segment 1 overlaps" error appears. This 8 KB of read-only data moves
 // the end of the code past the boundary. If that error ever returns after a code change,
 // change 8192 to 12288 (or any other size) and rebuild.
-extern "C" const unsigned char g_sce_pad[8192] __attribute__((used)) = {1};
+extern "C" const unsigned char g_sce_pad[24576] __attribute__((used)) = {1};
 
 // Homebrew heap. The default newlib heap is small; reserve what the game needs
 // up front so a big malloc can't fail later (the classic C2-12828-1 crash).
