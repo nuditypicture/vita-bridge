@@ -61,10 +61,9 @@ void perspective(float fov_deg, float aspect, float n, float f) {
 }
 
 // Right-handed look-along matrix (column-major) for eye + forward vector.
-void look(float ex, float ey, float ez, float fx, float fy, float fz) {
-    float rx = -fz, rz = fx, rl = sqrtf(rx * rx + rz * rz);          // right = forward x up(0,1,0)
-    if (rl < 1e-5f) { rx = 1; rz = 0; rl = 1; }
-    rx /= rl; rz /= rl;
+void look(float ex, float ey, float ez, float fx, float fy, float fz, float yaw) {
+    // right comes from yaw alone, so it stays valid when looking straight up or down
+    float rx = -cosf(yaw), rz = -sinf(yaw);
     float ry = 0;
     float ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;   // up = right x forward
     float m[16] = {
@@ -168,7 +167,7 @@ void draw(Game& g, uint64_t now_us) {
     glViewport(0, 0, W, H);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     perspective(FOV_DEG, (float)W / H, NEAR_PLANE, FAR_PLANE);
-    look(ex, ey, ez, fx, fy, fz);
+    look(ex, ey, ez, fx, fy, fz, yaw);
 
     // 3) visible columns, nearest-agnostic (depth buffer sorts opaque)
     std::vector<const GpuMesh*> vis;
