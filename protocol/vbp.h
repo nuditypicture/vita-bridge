@@ -46,7 +46,8 @@ enum {
     VBP_S_TIME           = 0x89, /* u32 server_tick, u32 day_time                      */
     VBP_S_CHAT           = 0x8A, /* u8 len, utf8[len]                                  */
     VBP_S_KICK           = 0x8B, /* u8 len, utf8[len]  (connection closes after)       */
-    VBP_S_PONG           = 0x8C  /* u32 client_time_ms, u32 server_tick                */
+    VBP_S_PONG           = 0x8C, /* u32 client_time_ms, u32 server_tick                */
+    VBP_S_ENTITY_ITEM    = 0x8D  /* u32 eid, u16 item_id, u16 damage (dropped item stacks) */
 };
 
 /* Chunk section encodings (VBP_S_CHUNK_SECTION.enc) */
