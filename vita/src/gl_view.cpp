@@ -484,10 +484,18 @@ void draw(Game& g, uint64_t now_us) {
         float amp = speed * 6.0f; if (amp > 1.0f) amp = 1.0f;
         float phase = (float)(secs * 10.0) + (float)(re.eid & 15);
         const MobTex* mt = mob_tex(re.vita_type);
+        const bool hurt = now_us < re.hurt_until_us;
+        const size_t n0 = grp[re.vita_type < 32 ? re.vita_type : 0].size();
+        const size_t n1 = grp[VE_SHEEP_FUR].size();
+        auto tint_red = [&](std::vector<MeshVert>& v, size_t from) {
+            for (size_t k = from; k < v.size(); k++) { v[k].g = 80; v[k].b = 80; }
+        };
         if (mt && build_mob(re.vita_type, s.x, s.y, s.z, s.yaw, s.pitch, phase, amp, mt->w, mt->h, grp[re.vita_type])) {
+            if (hurt) tint_red(grp[re.vita_type], n0);
             if (re.vita_type == VE_SHEEP) {                                   // wool layer over the skin
                 const MobTex* ft = mob_tex(VE_SHEEP_FUR);
                 if (ft) build_mob(VE_SHEEP_FUR, s.x, s.y, s.z, s.yaw, s.pitch, phase, amp, ft->w, ft->h, grp[VE_SHEEP_FUR]);
+                if (ft && hurt) tint_red(grp[VE_SHEEP_FUR], n1);
             }
             continue;
         }

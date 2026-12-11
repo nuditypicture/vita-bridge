@@ -16,6 +16,7 @@ struct RemoteEntity {
     uint32_t eid;
     uint16_t vita_type;
     uint16_t item_id = 0, item_dmg = 0;     // dropped items only
+    uint64_t hurt_until_us = 0;             // red flash after taking damage
     EntityInterp interp;
 };
 

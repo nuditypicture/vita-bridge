@@ -54,9 +54,19 @@ void Game::physics_tick(const PadInput& in) {
             }
         return false;
     };
+    // Sneaking on the ground never walks you off an edge: a step is refused when no corner of the
+    // new footprint would still have a block under it.
+    auto supported = [&](float nx, float nz) {
+        int by = (int)floorf(me.y - 0.05f);
+        for (int sx = -1; sx <= 1; sx += 2)
+            for (int sz = -1; sz <= 1; sz += 2)
+                if (solid(world.block((int)floorf(nx + sx * R), by, (int)floorf(nz + sz * R)))) return true;
+        return false;
+    };
+    const bool edge_guard = in.sneak && me.on_ground && !in_liquid;
     bool hit_wall = false;
-    if (!blocked(me.x + dx, me.y, me.z)) me.x += dx; else hit_wall = true;
-    if (!blocked(me.x, me.y, me.z + dz)) me.z += dz; else hit_wall = true;
+    if (!blocked(me.x + dx, me.y, me.z) && !(edge_guard && !supported(me.x + dx, me.z))) me.x += dx; else hit_wall = true;
+    if (!blocked(me.x, me.y, me.z + dz) && !(edge_guard && !supported(me.x, me.z + dz))) me.z += dz; else hit_wall = true;
 
     if (in_liquid) {
         // Same numbers as the real game: vertical drag 0.8 and weak gravity, jump swims up, sneak sinks,

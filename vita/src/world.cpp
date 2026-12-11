@@ -141,6 +141,14 @@ bool World::handle(uint8_t type, const uint8_t* p, uint16_t len, uint64_t now_us
         return true;
     }
 
+    case VBP_S_ENTITY_EVENT: {
+        uint32_t eid; uint8_t ev;
+        if (!rd(p, end, eid) || !rd(p, end, ev)) return false;
+        auto it = entities.find(eid);
+        if (it != entities.end() && (ev == 2 || ev == 3)) it->second.hurt_until_us = now_us + 500000ull;
+        return true;
+    }
+
     case VBP_S_HOTBAR: {
         if (len < 45) return false;
         for (int i = 0; i < 9; i++) {
