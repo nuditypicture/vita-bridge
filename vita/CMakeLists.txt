@@ -37,6 +37,7 @@ add_executable(${PROJECT_NAME}
   src/mesh.cpp
   src/mobmodel.cpp
   src/itemicon.cpp
+  src/container_ui.cpp
   src/gl_view.cpp
   src/stb_impl.cpp
 )

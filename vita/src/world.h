@@ -50,7 +50,14 @@ public:
     struct ChatLine { char text[128]; uint64_t at_us; };
     struct HotSlot { uint16_t id; uint8_t count; uint16_t dmg; };
     HotSlot hotbar[9] = {};
-    ChatLine chat[6] = {};              // newest at chat[0]
+    ChatLine chat[6] = {};
+    struct Container {
+        bool open = false;
+        uint8_t window = 0, type = 0, n = 0;
+        char title[64] = {0};
+        HotSlot cursor{};
+        HotSlot slots[255] = {};
+    } container;              // newest at chat[0]
 
 
     // Stats

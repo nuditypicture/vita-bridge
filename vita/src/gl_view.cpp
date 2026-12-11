@@ -5,6 +5,7 @@
 #include "mesh.h"
 #include "mobmodel.h"
 #include "itemicon.h"
+#include "container_ui.h"
 #include "platform.h"
 #include "stb_image.h"
 
@@ -160,10 +161,10 @@ float text_width(const char* s, float scale) {
     return x;
 }
 
-void text(std::vector<MeshVert>& v, const char* s, float x, float y, float scale, uint8_t a = 255) {
+void text(std::vector<MeshVert>& v, const char* s, float x, float y, float scale, uint8_t a = 255, uint8_t col = 255) {
     for (int pass = 0; pass < 2; pass++) {                         // pass 0 = drop shadow
         float cx = x + (pass == 0 ? scale : 0), cy = y + (pass == 0 ? scale : 0);
-        uint8_t c = pass == 0 ? 50 : 255;
+        uint8_t c = pass == 0 ? 50 : col;
         for (const char* p = s; *p; p++) {
             uint8_t ch = (uint8_t)*p;
             if (ch != ' ') spr(v, g_font, (float)((ch % 23) * 8), (float)((ch / 23) * 8), 8, 8, cx, cy, 8 * scale, 8 * scale, c, c, c, a);
@@ -307,6 +308,85 @@ void draw_sky_bodies(const Tex2D& tex, float ex, float ey, float ez, float angle
     glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(MeshVert), &t[0].r);
     glTexCoordPointer(2, GL_FLOAT, sizeof(MeshVert), &t[0].u);
     glDrawArrays(GL_TRIANGLES, 0, 6);
+}
+
+// Container screen (inventory, crafting table, furnace, chests): a plain panel with 18-unit slot cells.
+void draw_container(Game& g, float W, float H) {
+    const World::Container& c = g.world.container;
+    if (!c.open) return;
+    static std::vector<MeshVert> vr, va, vit, vf;
+    vr.clear(); va.clear(); vit.clear(); vf.clear();
+    UiSlot ls[255];
+    const int ph = ui_layout(c.type, c.n, ls);
+    const float S = 2.0f, pw = 176 * S, phh = ph * S;
+    const float px = floorf((W - pw) / 2), py = floorf((H - phh) / 2);
+    auto rect = [&](float x, float y, float w, float h, uint8_t r, uint8_t gg, uint8_t b, uint8_t a) {
+        MeshVert q0{x, y, 0, r, gg, b, a, 0, 0}, q1{x + w, y, 0, r, gg, b, a, 0, 0}, q2{x + w, y + h, 0, r, gg, b, a, 0, 0}, q3{x, y + h, 0, r, gg, b, a, 0, 0};
+        vr.push_back(q0); vr.push_back(q1); vr.push_back(q2); vr.push_back(q0); vr.push_back(q2); vr.push_back(q3);
+    };
+    Tex2D at; at.id = g_atlas; at.w = g_atlas_w; at.h = g_atlas_h;
+    const float ts_px = g_atlas_w / 16.0f;
+    auto icon = [&](const World::HotSlot& hs, float ix, float iy) {
+        int tt, tb, ts, cr, cg, cb, row, col;
+        if (hs.id < 256) {
+            if (g_atlas && mesh_item_block((uint8_t)hs.id, tt, tb, ts, cr, cg, cb))
+                spr(va, at, (ts % 16) * ts_px, (ts / 16) * ts_px, ts_px, ts_px, ix, iy, 16 * S, 16 * S, (uint8_t)cr, (uint8_t)cg, (uint8_t)cb);
+        } else if (g_items.id && item_icon(hs.id, hs.dmg, row, col)) {
+            spr(vit, g_items, col * 16.0f, row * 16.0f, 16, 16, ix, iy, 16 * S, 16 * S);
+        }
+    };
+    rect(0, 0, W, H, 0, 0, 0, 120);
+    rect(px - 2 * S, py - 2 * S, pw + 4 * S, phh + 4 * S, 30, 30, 30, 255);
+    rect(px, py, pw, phh, 198, 198, 198, 255);
+    for (int i = 0; i < c.n; i++) {
+        float sx = px + ls[i].x * S, sy = py + ls[i].y * S;
+        bool sel = (i == g.ui_sel);
+        rect(sx - S, sy - S, 18 * S, 18 * S, 255, 255, 255, 255);
+        rect(sx - S, sy - S, 17 * S, 17 * S, 55, 55, 55, 255);
+        if (sel) rect(sx - S, sy - S, 18 * S, 18 * S, 255, 220, 60, 255);
+        rect(sx, sy, 16 * S, 16 * S, sel ? 175 : 139, sel ? 175 : 139, sel ? 150 : 139, 255);
+    }
+    for (int i = 0; i < c.n; i++) {
+        const auto& hs = c.slots[i];
+        if (!hs.id) continue;
+        float sx = px + ls[i].x * S, sy = py + ls[i].y * S;
+        icon(hs, sx, sy);
+        if (hs.count > 1) {
+            char b[8]; snprintf(b, sizeof(b), "%d", hs.count);
+            text(vf, b, sx + 17 * S - text_width(b, S), sy + 9 * S, S);
+        }
+    }
+    if (c.cursor.id && g.ui_sel < c.n) {                                       // the stack being carried
+        float sx = px + ls[g.ui_sel].x * S + 6 * S, sy = py + ls[g.ui_sel].y * S + 6 * S;
+        icon(c.cursor, sx, sy);
+        if (c.cursor.count > 1) {
+            char b[8]; snprintf(b, sizeof(b), "%d", c.cursor.count);
+            text(vf, b, sx + 17 * S - text_width(b, S), sy + 9 * S, S);
+        }
+    }
+    if (c.type != 254) {
+        const char* t = c.title[0] ? c.title : c.type == 1 ? "Crafting" : c.type == 2 ? "Furnace" : "Container";
+        text(vf, t, px + 8 * S, py + 6 * S, S, 255, 70);
+    }
+    const char* hint = "X pick up   Square half   Triangle quick move   O close";
+    text(vf, hint, (W - text_width(hint, 2)) / 2, py + phh + 8, 2);
+
+    glDisable(GL_TEXTURE_2D); glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+    glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glVertexPointer(3, GL_FLOAT, sizeof(MeshVert), &vr[0].x);
+    glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(MeshVert), &vr[0].r);
+    glDrawArrays(GL_TRIANGLES, 0, (int)vr.size());
+    glEnable(GL_TEXTURE_2D); glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+    auto flush = [&](std::vector<MeshVert>& v, const Tex2D& t) {
+        if (v.empty() || !t.id) return;
+        glBindTexture(GL_TEXTURE_2D, t.id);
+        glVertexPointer(3, GL_FLOAT, sizeof(MeshVert), &v[0].x);
+        glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(MeshVert), &v[0].r);
+        glTexCoordPointer(2, GL_FLOAT, sizeof(MeshVert), &v[0].u);
+        glDrawArrays(GL_TRIANGLES, 0, (int)v.size());
+    };
+    flush(va, at); flush(vit, g_items); flush(vf, g_font);
+    glDisable(GL_BLEND); glDisableClientState(GL_TEXTURE_COORD_ARRAY); glDisable(GL_TEXTURE_2D);
 }
 
 void box(std::vector<MeshVert>& out, float cx, float y0, float cz, float hw, float h, uint8_t r, uint8_t g, uint8_t b) {
@@ -563,6 +643,7 @@ void draw(Game& g, uint64_t now_us) {
     glDisableClientState(GL_COLOR_ARRAY); glDisableClientState(GL_VERTEX_ARRAY);
     glEnableClientState(GL_VERTEX_ARRAY); glEnableClientState(GL_COLOR_ARRAY);
     draw_hud(g, now_us, (float)W, (float)H);
+    draw_container(g, (float)W, (float)H);
     glDisableClientState(GL_COLOR_ARRAY); glDisableClientState(GL_VERTEX_ARRAY);
     glEnable(GL_DEPTH_TEST);
 

@@ -14,12 +14,16 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import math
 import logging
 import struct
 import time
 
 import lce_protocol as P
-from upstream import (BlockChange, Chat, ChunkData, ChunkUnload, Disconnect, EntityMove,
+import re
+from blockmap import VARIANT_SOURCE_IDS, variant_id
+_VAR_RE = re.compile(b"[" + b"".join(b"\\x%02x" % i for i in VARIANT_SOURCE_IDS) + b"]")
+from upstream import (BlockChange, Chat, ChunkData, ChunkUnload, Disconnect, ContainerView, EntityEvent, EntityItem, EntityMove, Hotbar,
                       EntityRemove, EntitySpawn, Health, JoinOk, Particle, PlayerTeleport,
                       Sound, Time, Upstream, WorldReset)
 
@@ -54,6 +58,14 @@ class LCEUpstream(Upstream):
         self._w: asyncio.StreamWriter | None = None
         self._task: asyncio.Task | None = None
         self._ents: dict[int, list] = {}
+        self._players: set[int] = set()
+        self._wins: dict[int, list] = {}
+        self._cursor = None
+        self._open_id = None
+        self._open_type = 0
+        self._open_title = ""
+        self._uid = 0
+        self._moved_at: dict[int, float] = {}
         self._my_eid = -1
         self._level_idx = 0
         self._joined = False
@@ -91,6 +103,25 @@ class LCEUpstream(Upstream):
         self._pos = (x, y, z)
         await self._send(P.pkt_move_posrot(x, y, z, yaw, pitch, on_ground))
 
+    async def _emit_view(self) -> None:
+        cid = self._open_id
+        if cid is None:
+            return
+        if cid == 0:
+            await self._emit(ContainerView(0, 254, "Inventory", list(self._wins.get(0, [])), self._cursor))
+        else:
+            await self._emit(ContainerView(cid, self._open_type, self._open_title, list(self._wins.get(cid, [])), self._cursor))
+
+    async def send_buttons(self, buttons: int) -> None:
+        """Tell the server when sprint/sneak change, otherwise it sees us moving too fast and snaps us back."""
+        prev = getattr(self, "_buttons", 0)
+        self._buttons = buttons
+        if self._my_eid < 0:
+            return
+        for bit, start, stop in ((4, 4, 5), (2, 1, 2)):
+            if (buttons ^ prev) & bit:
+                await self._send(P.pkt_player_command(self._my_eid, start if buttons & bit else stop))
+
     async def send_action(self, a) -> None:
         if a.type == 0:      # DIG_START
             await self._send(P.pkt_player_action(0, a.x, a.y, a.z, a.face))
@@ -104,6 +135,30 @@ class LCEUpstream(Upstream):
             await self._send(P.pkt_use_item(a.x, a.y, a.z, a.face))
         elif a.type == 4:
             await self._send(P.pkt_carried(a.slot))
+        elif a.type == 8:    # CLICK a container slot: x = slot, slot field = button, face = mode
+            cid = self._open_id
+            if cid is None:
+                return
+            w = self._wins.get(cid, [])
+            item = w[a.x] if 0 <= a.x < len(w) else None
+            self._uid = (self._uid + 1) & 0x7FFF
+            await self._send(P.pkt_container_click(cid, a.x, a.slot, self._uid, a.face, item))
+        elif a.type == 9:    # CLOSE the open container
+            if self._open_id is not None:
+                await self._send(P.pkt_container_close(self._open_id))
+                self._open_id = None
+        elif a.type == 10:   # OPEN the player inventory (the server never announces window 0)
+            self._open_id, self._open_type, self._open_title = 0, 254, "Inventory"
+            await self._emit_view()
+        elif a.type == 11:   # USE the held item in the air (eat, throw, drink)
+            await self._send(P.pkt_use_item(-1, 255, -1, 255))
+        elif a.type == 7:    # ATTACK entity (a.x = target id)
+            await self._send(P.pkt_animate_swing(self._my_eid))
+            await self._send(P.pkt_use_entity(self._my_eid, a.x, 1))
+        elif a.type == 6:    # DROP (slot 0 = one item, 1 = whole stack)
+            await self._send(P.pkt_player_action(3 if a.slot else 4, 0, 0, 0, 0))
+        elif a.type == 5:    # RESPAWN
+            await self._send(P.pkt_client_command(1))
 
     async def send_chat(self, text: str) -> None:
         await self._send(P.pkt_chat(text))
@@ -249,7 +304,7 @@ class LCEUpstream(Upstream):
         elif kind == "tiles":
             if ev[1] in (-1, self._level_idx):
                 for x, y, z, b, d in ev[2]:
-                    await self._emit(BlockChange(x, y, z, b, d))
+                    await self._emit(BlockChange(x, y, z, variant_id(b, d), d))
         elif kind == "unload":
             await self._emit(ChunkUnload(ev[1], ev[2]))
         elif kind == "spawn":
@@ -257,6 +312,8 @@ class LCEUpstream(Upstream):
             if eid == self._my_eid:
                 return
             self._ents[eid] = [x, y, z, yaw, pitch]
+            if t == 2000:
+                self._players.add(eid)
             await self._emit(EntitySpawn(eid, t, x, y, z, yaw, pitch))
         elif kind == "rel":
             e = self._ents.get(ev[1])
@@ -264,6 +321,50 @@ class LCEUpstream(Upstream):
                 e[0] += ev[2]; e[1] += ev[3]; e[2] += ev[4]
                 if ev[5] is not None: e[3] = ev[5]
                 if ev[6] is not None: e[4] = ev[6]
+                if ev[1] not in self._players and (ev[2] * ev[2] + ev[4] * ev[4]) > 0.0009:
+                    # mobs walk facing where they go; the server's body yaw for them is unreliable here
+                    e[3] = math.degrees(math.atan2(-ev[2], ev[4]))
+                    self._moved_at[ev[1]] = time.monotonic()
+                await self._emit(EntityMove(ev[1], *e))
+        elif kind in ("slot", "content"):
+            cid = ev[1]
+            if kind == "content":
+                self._wins[cid] = list(ev[2])
+            elif cid == -1:
+                self._cursor = ev[3]
+            else:
+                w = self._wins.setdefault(cid, [])
+                while len(w) <= ev[2]:
+                    w.append(None)
+                w[ev[2]] = ev[3] if ev[3] else None
+            if cid == 0:   # hotbar = slots 36..44 of the player inventory window
+                w0 = self._wins.get(0, [])
+                await self._emit(Hotbar([w0[36 + i] if 36 + i < len(w0) else None for i in range(9)]))
+            if self._open_id is not None and cid in (self._open_id, -1):
+                await self._emit_view()
+        elif kind == "open":
+            self._open_id, self._open_type, self._open_title = ev[1], ev[2], ev[4]
+            self._wins[ev[1]] = []
+            await self._emit_view()
+        elif kind == "close":
+            if ev[1] == self._open_id:
+                self._open_id = None
+                await self._emit(ContainerView(ev[1], 255, "", [], None))
+        elif kind == "ack":
+            if not ev[3]:       # server rejected a click: acknowledge so it resyncs the slots
+                await self._send(P.pkt_container_ack(ev[1], ev[2], True))
+        elif kind == "event":
+            if ev[1] in self._ents and ev[2] in (2, 3):
+                await self._emit(EntityEvent(ev[1], ev[2]))
+        elif kind == "edata":
+            it = ev[2].get(10)          # dropped item entities keep their ItemInstance in data slot 10
+            if it and ev[1] in self._ents:
+                await self._emit(EntityItem(ev[1], it[0], it[2]))
+        elif kind == "head":
+            # Players: the head-yaw packet is the live look direction; turn the body with it.
+            e = self._ents.get(ev[1])
+            if e and (ev[1] in self._players or time.monotonic() - self._moved_at.get(ev[1], 0.0) > 0.6):
+                e[3] = ev[2]       # players always; mobs only while standing still (then they look around)
                 await self._emit(EntityMove(ev[1], *e))
         elif kind == "abs":
             e = self._ents.get(ev[1])
@@ -272,11 +373,12 @@ class LCEUpstream(Upstream):
                 await self._emit(EntityMove(ev[1], *e))
         elif kind == "remove":
             for eid in ev[1]:
+                self._players.discard(eid)
                 if self._ents.pop(eid, None) is not None:
                     await self._emit(EntityRemove(eid))
         elif kind == "health":
             health, food = ev[1], ev[2]
-            await self._emit(Health(max(0, int(round(health))), max(0, int(food))))
+            await self._emit(Health(max(0, int(math.ceil(health))) if health > 0 else 0, max(0, int(food))))
             if health <= 0 and not self._dead_since:
                 self._dead_since = time.monotonic()
                 await self._emit(Chat("You died! Respawning..."))
@@ -287,7 +389,7 @@ class LCEUpstream(Upstream):
         elif kind == "respawn":
             self._set_dimension(ev[1])
             self._my_eid = ev[3] if ev[3] else self._my_eid
-            self._ents.clear()
+            self._ents.clear(); self._players.clear()
             await self._emit(WorldReset())
         elif kind == "time":
             await self._emit(Time(ev[2] % 24000))
@@ -325,6 +427,27 @@ class LCEUpstream(Upstream):
         else:
             await self._emit(PlayerTeleport(px, py, pz, yaw, pitch))
 
+    @staticmethod
+    def _apply_variants(blocks: bytearray, raw: bytes, n: int, ys: int) -> None:
+        """Fold metadata nibbles into variant ids. The nibbles are NOT reordered like the blocks:
+        for each (x, z) column, ys/2 bytes, low nibble = even y (SparseDataStorage::getDataRegion);
+        y < 128 and y >= 128 are two separate passes over all columns."""
+        lower = min(128, ys)
+        upper = ys - lower
+        up_base = n + 256 * (lower // 2)
+        for m in _VAR_RE.finditer(bytes(blocks)):
+            i = m.start()
+            y, z, x = i >> 8, (i >> 4) & 15, i & 15
+            col = x * 16 + z
+            if y < 128:
+                k = n + col * (lower // 2) + (y >> 1)
+            else:
+                k = up_base + col * (upper // 2) + ((y - 128) >> 1)
+            if k >= len(raw):
+                continue
+            meta = (raw[k] >> 4) if (y & 1) else (raw[k] & 15)
+            blocks[i] = variant_id(blocks[i], meta)
+
     async def _on_region(self, ev) -> None:
         _, x, y, z, xs, ys, zs, full, level_idx, comp = ev
         if level_idx != self._level_idx:
@@ -336,7 +459,8 @@ class LCEUpstream(Upstream):
                 return
             n = 16 * ys * 16
             raw = P.decompress_chunk(comp, n * 5 // 2 + 256)
-            blocks = raw[:n]                         # already YZX: (y*16 + z)*16 + x
+            blocks = bytearray(raw[:n])              # already YZX: (y*16 + z)*16 + x
+            self._apply_variants(blocks, raw, n, ys)
             sections = {}
             for sy in range((ys + 15) // 16):
                 sec = blocks[sy * 4096:(sy + 1) * 4096]

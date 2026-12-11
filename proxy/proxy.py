@@ -26,6 +26,8 @@ from blockmap import BlockMap
 from filters import ChunkStreamer, EntityFilter, FilterConfig, Stats, TrackedEntity
 
 log = logging.getLogger("vbridge")
+DEBUG_ROT = False                      # --debug-rot: log other players' rotation as the server reports it
+_rot_log_at: dict = {}
 TICK_S = 1.0 / vbp.TICK_RATE
 HELLO_TIMEOUT_S = 5.0
 CLIENT_IDLE_TIMEOUT_S = 15.0
@@ -54,6 +56,9 @@ class Session:
         self.teleport_target = None     # ignore client moves until it reaches this
         self.day_time = -1
         self.time_dirty = False
+        self.hotbar, self.hotbar_dirty = [None] * 9, False
+        self.pending_events: list = []
+        self.view, self.view_dirty = None, False
         self.chat_out: list[str] = []
         self.chunks: ChunkStreamer | None = None
         self.entities = EntityFilter(cfg)
@@ -159,6 +164,8 @@ class Session:
             self.pos = [i.x, i.y, i.z]
             self.rot = [i.yaw, max(-90.0, min(90.0, i.pitch))]
             self.on_ground = bool(i.on_ground)
+            if hasattr(self.upstream, "send_buttons"):
+                await self.upstream.send_buttons(i.buttons)
             await self.upstream.send_move(i.x, i.y, i.z, i.yaw, self.rot[1], self.on_ground)
         elif t == vbp.C_ACTION:
             await self.upstream.send_action(vbp.decode_action(p))
@@ -200,10 +207,18 @@ class Session:
         elif isinstance(ev, up.EntitySpawn):
             self.entities.all[ev.eid] = TrackedEntity(ev.eid, self.bmap.entity(ev.pc_type),
                                                       ev.x, ev.y, ev.z, ev.yaw, ev.pitch)
+        elif isinstance(ev, up.EntityItem):
+            e = self.entities.all.get(ev.eid)
+            if e:
+                e.item, e.item_sent = (ev.item_id, ev.damage), False
         elif isinstance(ev, up.EntityMove):
             e = self.entities.all.get(ev.eid)
             if e:
                 e.x, e.y, e.z, e.yaw, e.pitch, e.dirty = ev.x, ev.y, ev.z, ev.yaw, ev.pitch, True
+                if DEBUG_ROT and e.vita_type == 21 and time.monotonic() - _rot_log_at.get(ev.eid, 0) > 0.5:
+                    _rot_log_at[ev.eid] = time.monotonic()
+                    log.info("player eid=%d server says yaw=%.1f pitch=%.1f at %.1f %.1f %.1f",
+                             ev.eid, ev.yaw, ev.pitch, ev.x, ev.y, ev.z)
         elif isinstance(ev, up.EntityRemove):
             self.entities.all.pop(ev.eid, None)
         elif isinstance(ev, up.PlayerTeleport):
@@ -221,6 +236,12 @@ class Session:
             self.entities.all.clear()
         elif isinstance(ev, up.Health):
             self.health, self.food = ev.health, ev.food
+        elif isinstance(ev, up.ContainerView):
+            self.view, self.view_dirty = ev, True
+        elif isinstance(ev, up.EntityEvent):
+            self.pending_events.append((ev.eid, ev.event))
+        elif isinstance(ev, up.Hotbar):
+            self.hotbar, self.hotbar_dirty = ev.slots, True
         elif isinstance(ev, up.Time):
             self.day_time, self.time_dirty = ev.day_time, True
         elif isinstance(ev, up.Chat):
@@ -251,6 +272,17 @@ class Session:
                                      self.health, self.food, self.on_ground, teleport=tp))
         self.teleport_pending = False
 
+        if self.view_dirty and self.view is not None:
+            v = self.view
+            self._write(vbp.container(v.window, v.type, v.title, v.cursor, v.slots))
+            self.view_dirty = False
+        for eid, event in self.pending_events:
+            if eid in self.entities.visible:
+                self._write(vbp.entity_event(eid, event))
+        self.pending_events.clear()
+        if self.hotbar_dirty:
+            self._write(vbp.hotbar(self.hotbar))
+            self.hotbar_dirty = False
         if self.time_dirty and self.tick % 20 == 0:
             self._write(vbp.time_msg(self.tick, self.day_time))
             self.time_dirty = False
@@ -262,6 +294,12 @@ class Session:
             self._write(vbp.entity_remove(eid))
         for e in spawn:
             self._write(vbp.entity_spawn(e.eid, e.vita_type, e.x, e.y, e.z, e.yaw, e.pitch))
+            e.item_sent = False
+        for eid in self.entities.visible:
+            e = self.entities.all.get(eid)
+            if e and e.item and not e.item_sent:
+                self._write(vbp.entity_item(e.eid, *e.item))
+                e.item_sent = True
         if congested:
             self.stats.entity_moves_skipped += len(move) + skipped
         else:
@@ -313,7 +351,10 @@ async def main() -> None:
     ap.add_argument("--max-entities", type=int, default=48)
     ap.add_argument("--blockmap", default=str(Path(__file__).with_name("blockmap.json")))
     ap.add_argument("-v", "--verbose", action="store_true")
+    ap.add_argument("--debug-rot", action="store_true", help="log the rotation the server reports for other players")
     a = ap.parse_args()
+    global DEBUG_ROT
+    DEBUG_ROT = a.debug_rot
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
 

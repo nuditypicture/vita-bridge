@@ -129,23 +129,26 @@ class Reader:
             return (item_id, count, damage)
         return None
 
-    def entity_data(self) -> None:
-        """SynchedEntityData::unpack - contents are skipped, only the length matters."""
+    def entity_data(self) -> dict:
+        """SynchedEntityData::unpack. Returns {index: value}; only item stacks (type 5) matter to us."""
+        out = {}
         header = self.byte()
         items = 0
         while header != 0x7F and items < 256:
             t = (header & 0xE0) >> 5
+            idx = header & 0x1F
             if t == 0:   self.byte()
             elif t == 1: self.short()
             elif t == 2: self.int()
             elif t == 3: self.float()
             elif t == 4: self.utf()
-            elif t == 5: self.item()
+            elif t == 5: out[idx] = self.item()
             elif t == 7: self.raw(12)
             else:
                 raise Desync(f"entity data type {t}")
             items += 1
             header = self.byte()
+        return out
 
 
 # ============================================================ writer
@@ -397,10 +400,16 @@ def p_teleport_entity(r, ctx):
     return ("abs", eid, x / 32, y / 32, z / 32, yr * 360 / 256, xr * 360 / 256)
 
 
-def p_rotate_head(r, ctx):  r.int(); r.byte(); return None
-def p_entity_event(r, ctx): r.int(); r.byte(); return None
+def p_rotate_head(r, ctx):
+    eid = r.int(); yh = r.byte()
+    return ("head", eid, yh * 360 / 256)
+def p_entity_event(r, ctx):
+    eid = r.int(); ev = r.byte()
+    return ("event", eid, ev)
 def p_entity_link(r, ctx):  r.int(); r.int(); r.ubyte(); return None
-def p_entity_data(r, ctx):  r.int(); r.entity_data(); return None
+def p_entity_data(r, ctx):
+    eid = r.int(); d = r.entity_data()
+    return ("edata", eid, d) if d else None
 def p_mob_effect(r, ctx):   r.int(); r.byte(); r.byte(); r.short(); return None
 def p_rm_effect(r, ctx):    r.int(); r.byte(); return None
 def p_xp(r, ctx):           r.float(); r.short(); r.short(); return None
@@ -503,30 +512,33 @@ def p_global_entity(r, ctx): r.int(); r.byte(); r.int(); r.int(); r.int(); retur
 
 
 def p_container_open(r, ctx):
-    r.ubyte(); t = r.ubyte(); r.ubyte(); custom = r.bool()
+    cid = r.ubyte(); t = r.ubyte(); size = r.ubyte(); custom = r.bool()
     if t == 11:   # ContainerOpenPacket::HORSE
         r.int()
-    if custom:
-        r.utf()
-    return None
+    title = r.utf() if custom else ""
+    return ("open", cid, t, size, title)
 
 
-def p_container_close(r, ctx): r.byte(); return None
-def p_set_slot(r, ctx):     r.byte(); r.short(); r.item(); return None
+def p_container_close(r, ctx):
+    return ("close", r.byte() & 0xFF)
+def p_set_slot(r, ctx):
+    cid = r.byte(); slot = r.short(); item = r.item()
+    return ("slot", cid, slot, item)
 
 
 def p_set_content(r, ctx):
-    r.byte()
+    cid = r.byte()
     n = r.short()
     if n < 0 or n > 256:
         n = 0
-    for _ in range(n):
-        r.item()
-    return None
+    items = [r.item() for _ in range(n)]
+    return ("content", cid, items)
 
 
 def p_container_data(r, ctx): r.byte(); r.short(); r.short(); return None
-def p_container_ack(r, ctx):  r.byte(); r.short(); r.byte(); return None
+def p_container_ack(r, ctx):
+    cid = r.byte(); uid = r.short(); acc = r.byte()
+    return ("ack", cid, uid, acc)
 def p_creative_slot(r, ctx):  r.short(); r.item(); return None
 
 
@@ -737,12 +749,44 @@ def pkt_use_item(x: int, y: int, z: int, face: int) -> bytes:
             .ubyte(8).ubyte(8).ubyte(8).done())
 
 
+def _w_item(w, item):
+    if not item:
+        return w.short(-1)
+    return w.short(item[0]).byte(item[1]).short(item[2]).short(-1)     # id, count, damage, no NBT
+
+
+def pkt_container_click(cid: int, slot: int, button: int, uid: int, mode: int, item) -> bytes:
+    w = Writer().ubyte(102).byte(cid).short(slot).byte(button).short(uid).byte(mode)
+    return _w_item(w, item).done()
+
+
+def pkt_container_close(cid: int) -> bytes:
+    return Writer().ubyte(101).byte(cid).done()
+
+
+def pkt_container_ack(cid: int, uid: int, accepted: bool) -> bytes:
+    return Writer().ubyte(106).byte(cid).short(uid).byte(1 if accepted else 0).done()
+
+
+def pkt_use_entity(source: int, target: int, action: int) -> bytes:
+    return Writer().ubyte(7).int(source).int(target).byte(action).done()     # action 1 = attack
+
+
+def pkt_client_command(action: int) -> bytes:
+    return Writer().ubyte(205).byte(action).done()      # 1 = perform respawn
+
+
 def pkt_carried(slot: int) -> bytes:
     return Writer().ubyte(16).short(slot).done()
 
 
 def pkt_chat(text: str) -> bytes:
     return Writer().ubyte(3).short(0).short(1 << 4).utf(text[:100]).done()
+
+
+def pkt_player_command(eid: int, action: int, data: int = 0) -> bytes:
+    # 1 start sneak, 2 stop sneak, 4 start sprint, 5 stop sprint (PlayerCommandPacket, id 19)
+    return Writer().ubyte(19).int(eid).byte(action).int(data).done()
 
 
 def pkt_animate_swing(eid: int) -> bytes:

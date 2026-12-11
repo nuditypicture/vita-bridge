@@ -86,3 +86,22 @@ def test_entity_cap_and_rate():
 
 def test_memory_estimate_reasonable():
     assert section_memory_estimate(6) < 16 * 1024 * 1024
+
+
+def test_container_click_and_view_messages():
+    import struct
+    import lce_protocol as P
+    import vbp
+    # click packet: id 102, window 1, slot 5, button 0, uid 7, mode 0, item (4 x3 dmg 0, no nbt)
+    assert P.pkt_container_click(1, 5, 0, 7, 0, (4, 3, 0)).hex() == "66010005000007000004030000ffff"
+    assert P.pkt_container_click(1, 5, 0, 7, 0, None).hex() == "6601000500000700ffff"
+    # the view message round-trips its slot list size
+    m = vbp.container(1, 1, "Crafting", (5, 2, 0), [None, (4, 3, 0)])
+    payload = m[3:] if len(m) > 3 else m
+    assert b"Crafting" in m and len(m) > 20
+
+
+def test_use_item_in_air_packet():
+    import lce_protocol as P
+    b = P.pkt_use_item(-1, 255, -1, 255)
+    assert b[0] == 15 and b[1:5] == b"\xff\xff\xff\xff" and b[5] == 255

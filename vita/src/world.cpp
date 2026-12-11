@@ -141,6 +141,21 @@ bool World::handle(uint8_t type, const uint8_t* p, uint16_t len, uint64_t now_us
         return true;
     }
 
+    case VBP_S_CONTAINER: {
+        if (len < 4) return false;
+        uint8_t window = p[0], type = p[1], n = p[2], tl = p[3];
+        if (tl > 63 || len < 4u + tl + 5u + n * 5u) return false;
+        Container& c = container;
+        if (type == 255) { c.open = false; return true; }
+        c.open = true; c.window = window; c.type = type; c.n = n;
+        memcpy(c.title, p + 4, tl); c.title[tl] = 0;
+        const uint8_t* q = p + 4 + tl;
+        auto rdslot = [](const uint8_t* s) { HotSlot h; h.id = (uint16_t)(s[0] | (s[1] << 8)); h.count = s[2]; h.dmg = (uint16_t)(s[3] | (s[4] << 8)); return h; };
+        c.cursor = rdslot(q); q += 5;
+        for (int i = 0; i < n; i++, q += 5) c.slots[i] = rdslot(q);
+        return true;
+    }
+
     case VBP_S_ENTITY_EVENT: {
         uint32_t eid; uint8_t ev;
         if (!rd(p, end, eid) || !rd(p, end, ev)) return false;

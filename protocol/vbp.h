@@ -49,7 +49,8 @@ enum {
     VBP_S_PONG           = 0x8C, /* u32 client_time_ms, u32 server_tick                */
     VBP_S_ENTITY_ITEM    = 0x8D, /* u32 eid, u16 item_id, u16 damage (dropped item stacks) */
     VBP_S_HOTBAR         = 0x8E, /* 9 x { u16 item_id, u8 count, u16 damage } (id 0 = empty) */
-    VBP_S_ENTITY_EVENT   = 0x8F  /* u32 eid, u8 event (2 = hurt, 3 = death) */
+    VBP_S_ENTITY_EVENT   = 0x8F, /* u32 eid, u8 event (2 = hurt, 3 = death) */
+    VBP_S_CONTAINER      = 0x90  /* u8 window, u8 type (254 inventory, 255 closed), u8 n, u8 title_len, title, cursor(5), n x item(5) */
 };
 
 /* Chunk section encodings (VBP_S_CHUNK_SECTION.enc) */
@@ -77,7 +78,11 @@ enum {
     VBP_ACT_SELECT_SLOT= 4,
     VBP_ACT_RESPAWN    = 5,
     VBP_ACT_DROP       = 6,     /* slot field: 0 = drop one, 1 = drop whole stack */
-    VBP_ACT_ATTACK     = 7      /* x field = target entity id */
+    VBP_ACT_ATTACK     = 7,     /* x field = target entity id */
+    VBP_ACT_CLICK      = 8,     /* x = container slot, slot = button (0 left, 1 right), face = mode (0 pick up, 1 shift-click) */
+    VBP_ACT_CLOSE      = 9,     /* close the open container */
+    VBP_ACT_OPEN_INV   = 10,    /* open the player inventory */
+    VBP_ACT_USE_ITEM   = 11     /* use the held item in the air (eat, throw) */
 };
 
 #if defined(__GNUC__)

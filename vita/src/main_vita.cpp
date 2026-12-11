@@ -87,6 +87,9 @@ int main() {
         in.sprint = pad.buttons & SCE_CTRL_L1;
         in.attack_pressed = (pad.buttons & SCE_CTRL_RTRIGGER) && !(old.buttons & SCE_CTRL_RTRIGGER);
         in.use_pressed    = (pad.buttons & SCE_CTRL_LTRIGGER) && !(old.buttons & SCE_CTRL_LTRIGGER);
+        auto edge = [&](unsigned b) { return (pad.buttons & b) && !(old.buttons & b); };
+        in.e_up = edge(SCE_CTRL_UP); in.e_down = edge(SCE_CTRL_DOWN); in.e_left = edge(SCE_CTRL_LEFT); in.e_right = edge(SCE_CTRL_RIGHT);
+        in.e_cross = edge(SCE_CTRL_CROSS); in.e_square = edge(SCE_CTRL_SQUARE); in.e_triangle = edge(SCE_CTRL_TRIANGLE); in.e_circle = edge(SCE_CTRL_CIRCLE);
         if ((pad.buttons & SCE_CTRL_DOWN) && !(old.buttons & SCE_CTRL_DOWN)) in.drop = 1;
         if ((pad.buttons & SCE_CTRL_UP) && !(old.buttons & SCE_CTRL_UP)) in.drop = 2;
         if ((pad.buttons & SCE_CTRL_RIGHT) && !(old.buttons & SCE_CTRL_RIGHT)) in.slot_delta = 1;

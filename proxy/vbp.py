@@ -14,12 +14,12 @@ TICK_RATE = 20
 C_HELLO, C_INPUT, C_ACTION, C_PING, C_CHAT, C_BYE = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06
 # Proxy -> client
 (S_WELCOME, S_CHUNK_SECTION, S_CHUNK_UNLOAD, S_BLOCK_SET, S_ENTITY_SPAWN, S_ENTITY_MOVE,
- S_ENTITY_REMOVE, S_PLAYER_STATE, S_TIME, S_CHAT, S_KICK, S_PONG) = range(0x81, 0x8D)
+ S_ENTITY_REMOVE, S_PLAYER_STATE, S_TIME, S_CHAT, S_KICK, S_PONG, S_ENTITY_ITEM, S_HOTBAR, S_ENTITY_EVENT, S_CONTAINER) = range(0x81, 0x91)
 
 ENC_UNIFORM, ENC_RLE, ENC_RAW = 0, 1, 2
 
 BTN_JUMP, BTN_SNEAK, BTN_SPRINT, BTN_ATTACK, BTN_USE = 1, 2, 4, 8, 16
-ACT_DIG_START, ACT_DIG_CANCEL, ACT_DIG_FINISH, ACT_PLACE, ACT_SELECT_SLOT = range(5)
+ACT_DIG_START, ACT_DIG_CANCEL, ACT_DIG_FINISH, ACT_PLACE, ACT_SELECT_SLOT, ACT_RESPAWN, ACT_DROP, ACT_ATTACK, ACT_CLICK, ACT_CLOSE, ACT_OPEN_INV, ACT_USE_ITEM = range(12)
 
 _HELLO = struct.Struct("<HB16s")
 _INPUT = struct.Struct("<IIfffffHB")            # 31
@@ -144,6 +144,36 @@ def entity_spawn(eid, vtype, x, y, z, yaw, pitch) -> bytes:
 
 def entity_move(eid, tick, x, y, z, yaw, pitch) -> bytes:
     return frame(S_ENTITY_MOVE, _ENT_MOVE.pack(eid, tick, x, y, z, _angle(yaw), _angle(pitch)))
+
+
+def _item5(s) -> bytes:
+    iid, cnt, dmg = (s[0], s[1], s[2]) if s else (0, 0, 0)
+    return struct.pack("<HBH", iid & 0xFFFF, cnt & 0xFF, dmg & 0xFFFF)
+
+
+def container(window, ctype, title, cursor, slots) -> bytes:
+    t = title.encode("utf-8", "replace")[:48]
+    slots = list(slots)[:255]
+    out = struct.pack("<BBBB", window & 0xFF, ctype & 0xFF, len(slots), len(t)) + t + _item5(cursor)
+    for s in slots:
+        out += _item5(s)
+    return frame(S_CONTAINER, out)
+
+
+def entity_event(eid, event) -> bytes:
+    return frame(S_ENTITY_EVENT, struct.pack("<IB", eid, event))
+
+
+def hotbar(slots) -> bytes:
+    out = bytearray()
+    for s in slots:
+        iid, cnt, dmg = (s[0], s[1], s[2]) if s else (0, 0, 0)
+        out += struct.pack("<HBH", iid & 0xFFFF, cnt & 0xFF, dmg & 0xFFFF)
+    return frame(S_HOTBAR, bytes(out))
+
+
+def entity_item(eid, item_id, damage) -> bytes:
+    return frame(S_ENTITY_ITEM, struct.pack("<IHH", eid, item_id & 0xFFFF, damage & 0xFFFF))
 
 
 def entity_remove(eid) -> bytes:

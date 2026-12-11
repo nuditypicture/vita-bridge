@@ -51,6 +51,18 @@ class BlockChange:
 
 
 @dataclass
+class Hotbar:
+    slots: list            # 9 x (item_id, count, damage) or None
+
+
+@dataclass
+class EntityItem:
+    eid: int
+    item_id: int
+    damage: int = 0
+
+
+@dataclass
 class EntitySpawn:
     eid: int
     pc_type: int
@@ -69,6 +81,21 @@ class EntityMove:
     z: float
     yaw: float = 0.0
     pitch: float = 0.0
+
+
+@dataclass
+class ContainerView:
+    window: int
+    type: int          # ContainerOpenPacket type; 254 = player inventory, 255 = closed
+    title: str
+    slots: list        # (item_id, count, damage) or None per slot
+    cursor: object     # item held on the cursor or None
+
+
+@dataclass
+class EntityEvent:
+    eid: int
+    event: int       # 2 = hurt, 3 = death
 
 
 @dataclass

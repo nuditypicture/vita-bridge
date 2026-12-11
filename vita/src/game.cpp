@@ -1,6 +1,7 @@
 #include "game.h"
 #include "platform.h"
 #include "mobmodel.h"
+#include "container_ui.h"
 #include <math.h>
 #include <string.h>
 
@@ -172,6 +173,34 @@ bool Game::frame(const PadInput& in_raw, uint64_t now_us) {
         }
     }
     jump_prev_ = in_raw.jump;
+    if (world.container.open) {                    // a container screen is up: d-pad moves, X / square / triangle click, O closes
+        in = PadInput();
+        const World::Container& c = world.container;
+        UiSlot ls[255];
+        ui_layout(c.type, c.n, ls);
+        if (ui_sel >= c.n) ui_sel = 0;
+        int dir = in_raw.e_up ? 1 : in_raw.e_down ? 2 : in_raw.e_left ? 3 : in_raw.e_right ? 4 : 0;
+        if (dir) ui_sel = ui_nav(ls, c.n, ui_sel, dir);
+        int btn = -1, mode = 0;
+        if (in_raw.e_cross) { btn = 0; mode = 0; }
+        else if (in_raw.e_square) { btn = 1; mode = 0; }
+        else if (in_raw.e_triangle) { btn = 0; mode = 1; }
+        if (btn >= 0 && c.n > 0) {
+            vbp_action_t a; memset(&a, 0, sizeof(a));
+            a.type = VBP_ACT_CLICK; a.x = ui_sel; a.slot = (uint8_t)btn; a.face = (uint8_t)mode;
+            net.send_action(a);
+        }
+        if (in_raw.e_circle) {
+            vbp_action_t a; memset(&a, 0, sizeof(a));
+            a.type = VBP_ACT_CLOSE;
+            net.send_action(a);
+            world.container.open = false;
+        }
+    } else if (in_raw.e_triangle && !dead()) {     // open the player inventory (the proxy answers with the slot list)
+        vbp_action_t a; memset(&a, 0, sizeof(a));
+        a.type = VBP_ACT_OPEN_INV;
+        net.send_action(a);
+    }
     net.poll(&Game::on_frame, this);
 
     NetState st = net.state();
@@ -246,6 +275,11 @@ bool Game::frame(const PadInput& in_raw, uint64_t now_us) {
                 return true;
             }
         }
+    }
+    if (in.use_pressed) {                                      // eat / drink / throw whatever is in hand
+        vbp_action_t a; memset(&a, 0, sizeof(a));
+        a.type = VBP_ACT_USE_ITEM; a.slot = (uint8_t)slot;
+        net.send_action(a);
     }
     if ((in.attack_pressed || in.use_pressed) && raycast(&bx, &by, &bz, &face)) {
         vbp_action_t a;
