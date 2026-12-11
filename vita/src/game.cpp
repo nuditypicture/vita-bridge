@@ -25,11 +25,6 @@ static bool solid(uint8_t id) {
 
 void Game::physics_tick(const PadInput& in) {
     me.px = me.x; me.py = me.y; me.pz = me.z;
-    me.yaw   += in.look_yaw / 20.0f;
-    me.pitch += in.look_pitch / 20.0f;
-    if (me.pitch > 90) me.pitch = 90;
-    if (me.pitch < -90) me.pitch = -90;
-
     float speed = (in.sprint ? 5.6f : in.sneak ? 1.3f : 4.3f) / 20.0f;   // blocks per tick
     float s = sinf(me.yaw * DEG), c = cosf(me.yaw * DEG);
     // yaw 0 faces +Z (south); the player's right-hand side is (-cos, -sin) in (x, z).
@@ -114,6 +109,19 @@ bool Game::frame(const PadInput& in, uint64_t now_us) {
         me.vy = 0;
         spawned_ = true;
         world.teleport_now = false;
+    }
+
+    // Looking is applied every rendered frame (not every 20 Hz tick) so the camera turns smoothly
+    // while the blended position moves; the physics tick just reads the current yaw.
+    {
+        static uint64_t last_look_us = 0;
+        float dt = last_look_us ? (float)(now_us - last_look_us) / 1e6f : 0.0f;
+        last_look_us = now_us;
+        if (dt > 0.1f) dt = 0.1f;
+        me.yaw   += in.look_yaw * dt;
+        me.pitch += in.look_pitch * dt;
+        if (me.pitch > 89.5f) me.pitch = 89.5f;
+        if (me.pitch < -89.5f) me.pitch = -89.5f;
     }
 
     int steps = step.advance(now_us);
