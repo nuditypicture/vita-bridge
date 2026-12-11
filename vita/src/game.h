@@ -41,6 +41,7 @@ private:
     static void on_frame(void* self, uint8_t type, const uint8_t* p, uint16_t len);
     void physics_tick(const PadInput& in);
     bool raycast(int* bx, int* by, int* bz, int* face) const;
+    bool raycast_entity(uint32_t* eid, float* dist) const;
     uint64_t now_us_ = 0, last_ping_us_ = 0;
     bool spawned_ = false;
     bool jump_prev_ = false;

@@ -1,5 +1,6 @@
 #include "game.h"
 #include "platform.h"
+#include "mobmodel.h"
 #include <math.h>
 #include <string.h>
 
@@ -86,6 +87,47 @@ void Game::physics_tick(const PadInput& in) {
     if (in_liquid) me.vy = me.vy * 0.8f - 0.02f;
     else me.vy = (me.vy - 0.08f) * 0.98f;     // gravity applies after the move, like the real game (jump peaks at 1.25 blocks)
     if (me.y < -64) { me.y = 200; me.vy = 0; }   // fell out of the world before chunks arrived
+}
+
+// Nearest attackable entity along the view ray (slab test against a per-type box), within reach.
+bool Game::raycast_entity(uint32_t* out_eid, float* out_dist) const {
+    const float ox = me.x, oy = me.y + 1.62f, oz = me.z;
+    const float dx = -sinf(me.yaw * DEG) * cosf(me.pitch * DEG);
+    const float dy = -sinf(me.pitch * DEG);
+    const float dz =  cosf(me.yaw * DEG) * cosf(me.pitch * DEG);
+    const float REACH = 3.6f;
+    float best = REACH; bool found = false;
+    for (const auto& kv : world.entities) {
+        const RemoteEntity& e = kv.second;
+        if (e.vita_type == VE_ITEM || e.vita_type == 24) continue;          // items and arrows can't be hit
+        float hw = 0.35f, h = 1.8f;                                         // half width, height
+        switch (e.vita_type) {
+            case VE_PIG: case VE_SHEEP: hw = 0.45f; h = 0.95f; break;
+            case VE_COW: hw = 0.45f; h = 1.4f; break;
+            case VE_CHICKEN: hw = 0.2f; h = 0.7f; break;
+            case VE_SPIDER: hw = 0.7f; h = 0.9f; break;
+            case VE_WOLF: hw = 0.3f; h = 0.85f; break;
+            case VE_CREEPER: h = 1.7f; break;
+            case 14: hw = 0.45f; h = 0.95f; break;                          // squid
+            case 22: case 23: hw = 0.7f; h = 0.7f; break;                   // boat, minecart
+            default: break;
+        }
+        const Snapshot& s = e.interp.s[e.interp.head];
+        float lo[3] = { s.x - hw, s.y, s.z - hw }, hi[3] = { s.x + hw, s.y + h, s.z + hw };
+        float o[3] = { ox, oy, oz }, d[3] = { dx, dy, dz };
+        float t0 = 0, t1 = best; bool hit = true;
+        for (int i = 0; i < 3 && hit; i++) {
+            if (fabsf(d[i]) < 1e-6f) { if (o[i] < lo[i] || o[i] > hi[i]) hit = false; continue; }
+            float ta = (lo[i] - o[i]) / d[i], tb = (hi[i] - o[i]) / d[i];
+            if (ta > tb) { float t = ta; ta = tb; tb = t; }
+            if (ta > t0) t0 = ta;
+            if (tb < t1) t1 = tb;
+            if (t0 > t1) hit = false;
+        }
+        if (hit && t0 < best) { best = t0; *out_eid = kv.first; found = true; }
+    }
+    if (found) *out_dist = best;
+    return found;
 }
 
 bool Game::raycast(int* bx, int* by, int* bz, int* face) const {
@@ -179,6 +221,22 @@ bool Game::frame(const PadInput& in_raw, uint64_t now_us) {
     }
 
     int bx, by, bz, face;
+    if (in.attack_pressed) {                                   // hit a mob if one is in front of the crosshair and nearer than the block
+        uint32_t eid; float ed;
+        if (raycast_entity(&eid, &ed)) {
+            float bd = 99.0f;
+            if (raycast(&bx, &by, &bz, &face)) {
+                float ddx = bx + 0.5f - me.x, ddy = by + 0.5f - (me.y + 1.62f), ddz = bz + 0.5f - me.z;
+                bd = sqrtf(ddx * ddx + ddy * ddy + ddz * ddz) - 0.5f;
+            }
+            if (ed <= bd) {
+                vbp_action_t a; memset(&a, 0, sizeof(a));
+                a.type = VBP_ACT_ATTACK; a.x = (int32_t)eid;
+                net.send_action(a);
+                return true;
+            }
+        }
+    }
     if ((in.attack_pressed || in.use_pressed) && raycast(&bx, &by, &bz, &face)) {
         vbp_action_t a;
         a.type = in.attack_pressed ? VBP_ACT_DIG_FINISH : VBP_ACT_PLACE;
