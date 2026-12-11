@@ -74,6 +74,40 @@ void look(float ex, float ey, float ez, float fx, float fy, float fz, float yaw)
     glMatrixMode(GL_MODELVIEW); glLoadMatrixf(m);
 }
 
+// A small textured cube centred on (cx, cy+hw, cz), spun about Y. Tiles index the terrain atlas.
+void item_cube(std::vector<MeshVert>& out, float cx, float cy, float cz, float hw, float spin,
+               int ttop, int tbot, int tside, int r, int g, int b) {
+    const float c = cosf(spin), sn = sinf(spin);
+    const int rows = mesh_atlas_rows();
+    auto vert = [&](float lx, float ly, float lz, int tile, float u, float v, float shade) {
+        float x = lx * c - lz * sn, z = lx * sn + lz * c;
+        float u0 = (float)(tile % 16) / 16.0f, v0 = (float)(tile / 16) / (float)rows;
+        uint8_t k = (uint8_t)(255 * shade);
+        return MeshVert{ cx + x, cy + hw + ly, cz + z, (uint8_t)(r * k / 255), (uint8_t)(g * k / 255), (uint8_t)(b * k / 255), 255,
+                         u0 + (0.0006f + u * (1 - 0.0012f)) / 16.0f, v0 + (0.0006f + v * (1 - 0.0012f)) / (float)rows };
+    };
+    struct F { int tile; float shade; float p[4][3]; };
+    const F faces[6] = {
+        { ttop,  1.00f, {{-1, 1,-1},{-1, 1, 1},{ 1, 1, 1},{ 1, 1,-1}} },
+        { tbot,  0.50f, {{-1,-1,-1},{ 1,-1,-1},{ 1,-1, 1},{-1,-1, 1}} },
+        { tside, 0.80f, {{ 1,-1,-1},{ 1, 1,-1},{ 1, 1, 1},{ 1,-1, 1}} },
+        { tside, 0.80f, {{-1,-1, 1},{-1, 1, 1},{-1, 1,-1},{-1,-1,-1}} },
+        { tside, 0.65f, {{ 1,-1, 1},{ 1, 1, 1},{-1, 1, 1},{-1,-1, 1}} },
+        { tside, 0.65f, {{-1,-1,-1},{-1, 1,-1},{ 1, 1,-1},{ 1,-1,-1}} },
+    };
+    const float uv[4][2] = { {0, 1}, {0, 0}, {1, 0}, {1, 1} };            // side faces: bottom-left, top-left, top-right, bottom-right
+    const float uvt[4][2] = { {0, 0}, {0, 1}, {1, 1}, {1, 0} };           // top/bottom
+    for (int fi = 0; fi < 6; fi++) {
+        MeshVert q[4];
+        for (int i = 0; i < 4; i++) {
+            const float* uvp = fi < 2 ? uvt[i] : uv[i];
+            q[i] = vert(faces[fi].p[i][0] * hw, faces[fi].p[i][1] * hw, faces[fi].p[i][2] * hw, faces[fi].tile, uvp[0], uvp[1], faces[fi].shade);
+        }
+        out.push_back(q[0]); out.push_back(q[1]); out.push_back(q[2]);
+        out.push_back(q[0]); out.push_back(q[2]); out.push_back(q[3]);
+    }
+}
+
 void box(std::vector<MeshVert>& out, float cx, float y0, float cz, float hw, float h, uint8_t r, uint8_t g, uint8_t b) {
     static const int F[6][4][3] = {
         {{0,1,0},{0,1,1},{1,1,1},{1,1,0}}, {{0,0,0},{1,0,0},{1,0,1},{0,0,1}}, {{1,0,0},{1,1,0},{1,1,1},{1,0,1}},
@@ -220,6 +254,8 @@ void draw(Game& g, uint64_t now_us) {
 
     // 4) entities: textured models where a skin is available, coloured boxes otherwise
     static std::vector<MeshVert> eb, grp[32];
+    static std::vector<MeshVert> ib;
+    ib.clear();
     eb.clear(); for (auto& v : grp) v.clear();
     double t = g.world.clock.render_tick(now_us);
     double secs = (double)now_us / 1e6;
@@ -238,6 +274,17 @@ void draw(Game& g, uint64_t now_us) {
             }
             continue;
         }
+        if (re.vita_type == VE_ITEM) {                                    // dropped item: small spinning cube
+            float bob = 0.18f + 0.06f * sinf((float)(secs * 2.5) + (float)(re.eid & 15));
+            int tt, tb2, ts, cr, cg, cb;
+            if (g_textured && re.item_id > 0 && re.item_id < 256 && mesh_item_block((uint8_t)re.item_id, tt, tb2, ts, cr, cg, cb)) {
+                item_cube(ib, s.x, s.y + bob, s.z, 0.14f, (float)(secs * 1.6) + (float)(re.eid & 15), tt, tb2, ts, cr, cg, cb);
+            } else {
+                uint32_t hh = (re.item_id ? re.item_id : 7) * 2654435761u;
+                box(eb, s.x, s.y + bob, s.z, 0.12f, 0.24f, 140 + ((hh >> 8) & 100), 140 + ((hh >> 16) & 100), 140 + ((hh >> 24) & 100));
+            }
+            continue;
+        }
         uint32_t h = re.vita_type * 2654435761u;
         box(eb, s.x, s.y, s.z, 0.3f, 1.7f, 120 + ((h >> 8) & 127), 120 + ((h >> 16) & 127), 120 + ((h >> 24) & 127));
     }
@@ -252,6 +299,13 @@ void draw(Game& g, uint64_t now_us) {
         glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(MeshVert), &grp[ty][0].r);
         glTexCoordPointer(2, GL_FLOAT, sizeof(MeshVert), &grp[ty][0].u);
         glDrawArrays(GL_TRIANGLES, 0, (int)grp[ty].size());
+    }
+    if (!ib.empty() && g_atlas) {                                          // dropped-item cubes use the terrain atlas
+        glBindTexture(GL_TEXTURE_2D, g_atlas);
+        glVertexPointer(3, GL_FLOAT, sizeof(MeshVert), &ib[0].x);
+        glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(MeshVert), &ib[0].r);
+        glTexCoordPointer(2, GL_FLOAT, sizeof(MeshVert), &ib[0].u);
+        glDrawArrays(GL_TRIANGLES, 0, (int)ib.size());
     }
     glDisable(GL_ALPHA_TEST);
     glDisableClientState(GL_TEXTURE_COORD_ARRAY);

@@ -141,6 +141,14 @@ bool World::handle(uint8_t type, const uint8_t* p, uint16_t len, uint64_t now_us
         return true;
     }
 
+    case VBP_S_ENTITY_ITEM: {
+        uint32_t eid; uint16_t item, dmg;
+        if (!rd(p, end, eid) || !rd(p, end, item) || !rd(p, end, dmg)) return false;
+        auto it = entities.find(eid);
+        if (it != entities.end()) { it->second.item_id = item; it->second.item_dmg = dmg; }
+        return true;
+    }
+
     case VBP_S_ENTITY_REMOVE: {
         uint32_t eid;
         if (!rd(p, end, eid)) return false;

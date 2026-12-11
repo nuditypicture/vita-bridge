@@ -67,6 +67,22 @@ inline int face_tile(const BT& b, int face) { return face == 0 ? b.top : face ==
 
 static int g_rows = 16;   // atlas height in 16px tile rows (16 = classic 256x256, 32 = 256x512)
 void mesh_set_atlas_rows(int rows) { g_rows = rows < 16 ? 16 : rows; }
+int mesh_atlas_rows() { return g_rows; }
+bool mesh_item_block(uint8_t id, int& top, int& bot, int& side, int& r, int& g, int& b) {
+    init_tables();
+    if (g_skip[id]) return false;
+    const BT& bt = g_bt[id];
+    if (bt.side == 255) return false;
+    top = bt.top; bot = bt.bot; side = bt.side;
+    r = g = b = 255;
+    if (bt.tint == 1) { r = 145; g = 189; b = 89; }
+    else if (bt.tint == 2) { r = 100; g = 170; b = 60; }
+    else if (bt.tint == 3) { r = 97; g = 153; b = 97; }
+    else if (bt.tint == 4) { r = 128; g = 167; b = 85; }
+    else if (bt.tint == 5) { r = 140; g = 175; b = 50; }
+    else if (bt.tint == 6) { r = 75; g = 135; b = 45; }
+    return true;
+}
 void mesh_set_textured(bool on) { g_textured = on; init_tables(); }
 
 namespace {
