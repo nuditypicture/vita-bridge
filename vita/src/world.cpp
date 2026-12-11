@@ -168,6 +168,9 @@ bool World::handle(uint8_t type, const uint8_t* p, uint16_t len, uint64_t now_us
         if (n > len - 1) n = (uint8_t)(len - 1);
         memcpy(last_chat, p + 1, n);
         last_chat[n] = 0;
+        for (int i = 5; i > 0; i--) chat[i] = chat[i - 1];
+        size_t m = n < 127 ? n : 127;
+        memcpy(chat[0].text, p + 1, m); chat[0].text[m] = 0; chat[0].at_us = now_us;
         return true;
     }
 

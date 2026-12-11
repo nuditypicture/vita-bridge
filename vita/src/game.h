@@ -9,6 +9,7 @@ struct PadInput {
     float look_yaw = 0, look_pitch = 0;    // degrees per second
     bool jump = false, sneak = false, sprint = false;
     bool attack_pressed = false, use_pressed = false;   // edge-triggered
+    int slot_delta = 0;                                  // -1 / +1 from the d-pad (edge-triggered)
 };
 
 struct LocalPlayer {
@@ -32,6 +33,7 @@ public:
     uint32_t input_seq = 0;
     uint32_t ping_ms = 0;
     uint32_t bad_frames = 0;
+    int slot = 0;                  // selected hotbar slot 0..8
 
 private:
     static void on_frame(void* self, uint8_t type, const uint8_t* p, uint16_t len);

@@ -1,6 +1,7 @@
 #include "game.h"
 #include "platform.h"
 #include <math.h>
+#include <string.h>
 
 static const float DEG = 3.14159265f / 180.0f;
 
@@ -138,11 +139,18 @@ bool Game::frame(const PadInput& in, uint64_t now_us) {
         net.send_input(pkt);
     }
 
+    if (in.slot_delta) {
+        slot = (slot + in.slot_delta + 9) % 9;
+        vbp_action_t a; memset(&a, 0, sizeof(a));
+        a.type = VBP_ACT_SELECT_SLOT; a.slot = (uint8_t)slot;
+        net.send_action(a);
+    }
+
     int bx, by, bz, face;
     if ((in.attack_pressed || in.use_pressed) && raycast(&bx, &by, &bz, &face)) {
         vbp_action_t a;
         a.type = in.attack_pressed ? VBP_ACT_DIG_FINISH : VBP_ACT_PLACE;
-        a.x = bx; a.y = (int16_t)by; a.z = bz; a.face = (uint8_t)face; a.slot = 0;
+        a.x = bx; a.y = (int16_t)by; a.z = bz; a.face = (uint8_t)face; a.slot = (uint8_t)slot;
         net.send_action(a);
     }
 

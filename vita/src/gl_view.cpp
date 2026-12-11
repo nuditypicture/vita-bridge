@@ -108,6 +108,130 @@ void item_cube(std::vector<MeshVert>& out, float cx, float cy, float cz, float h
     }
 }
 
+
+// ---------------------------------------------------------------- HUD (hearts, food, hotbar, text)
+struct Tex2D { GLuint id = 0; int w = 0, h = 0; bool tried = false; };
+Tex2D g_icons, g_gui, g_font;
+uint8_t g_gw[256];                       // glyph widths from the font sheet (23x20 grid of 8x8 cells)
+
+bool load_tex2d(Tex2D& t, const char* path, bool font = false) {
+    if (t.tried) return t.id != 0;
+    t.tried = true;
+    int w = 0, h = 0, n = 0;
+    unsigned char* px = stbi_load(path, &w, &h, &n, 4);
+    if (!px) { plat::log("HUD image missing: %s", path); return false; }
+    if (font) {
+        for (int c = 0; c < 256; c++) {
+            int cx = (c % 23) * 8, cy = (c / 23) * 8, wid = 0;
+            if (cx + 8 <= w && cy + 8 <= h)
+                for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++)
+                    if (px[((cy + y) * w + cx + x) * 4 + 3] > 40 && x + 1 > wid) wid = x + 1;
+            g_gw[c] = (uint8_t)(wid ? wid : 3);       // blank cell (space) = 3 px
+        }
+    }
+    glGenTextures(1, &t.id);
+    glBindTexture(GL_TEXTURE_2D, t.id);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    stbi_image_free(px);
+    t.w = w; t.h = h;
+    plat::log("HUD image %s loaded %dx%d", path, w, h);
+    return true;
+}
+
+// Source rect (sx,sy,sw,sh in texels) -> screen rect (dx,dy,dw,dh in pixels).
+void spr(std::vector<MeshVert>& v, const Tex2D& t, float sx, float sy, float sw, float sh,
+         float dx, float dy, float dw, float dh, uint8_t r = 255, uint8_t g = 255, uint8_t b = 255, uint8_t a = 255) {
+    float u0 = sx / t.w, v0 = sy / t.h, u1 = (sx + sw) / t.w, v1 = (sy + sh) / t.h;
+    MeshVert q[4] = { {dx, dy, 0, r, g, b, a, u0, v0}, {dx + dw, dy, 0, r, g, b, a, u1, v0},
+                      {dx + dw, dy + dh, 0, r, g, b, a, u1, v1}, {dx, dy + dh, 0, r, g, b, a, u0, v1} };
+    v.push_back(q[0]); v.push_back(q[1]); v.push_back(q[2]); v.push_back(q[0]); v.push_back(q[2]); v.push_back(q[3]);
+}
+
+float text_width(const char* s, float scale) {
+    float x = 0;
+    for (; *s; s++) x += (g_gw[(uint8_t)*s] + 1) * scale;
+    return x;
+}
+
+void text(std::vector<MeshVert>& v, const char* s, float x, float y, float scale, uint8_t a = 255) {
+    for (int pass = 0; pass < 2; pass++) {                         // pass 0 = drop shadow
+        float cx = x + (pass == 0 ? scale : 0), cy = y + (pass == 0 ? scale : 0);
+        uint8_t c = pass == 0 ? 50 : 255;
+        for (const char* p = s; *p; p++) {
+            uint8_t ch = (uint8_t)*p;
+            if (ch != ' ') spr(v, g_font, (float)((ch % 23) * 8), (float)((ch / 23) * 8), 8, 8, cx, cy, 8 * scale, 8 * scale, c, c, c, a);
+            cx += (g_gw[ch] + 1) * scale;
+        }
+    }
+}
+
+void draw_hud(Game& g, uint64_t now_us, float W, float H) {
+    static std::vector<MeshVert> vi, vg, vf;
+    vi.clear(); vg.clear(); vf.clear();
+    const bool have_icons = load_tex2d(g_icons, "ux0:data/vitabridge/icons.png");
+    const bool have_gui   = load_tex2d(g_gui,   "ux0:data/vitabridge/gui.png");
+    const bool have_font  = load_tex2d(g_font,  "ux0:data/vitabridge/font.png", true);
+    const float S = 2.0f;
+    const float x0 = floorf(W / 2 - 91 * S), y0 = H - 22 * S - 4;
+
+    if (have_gui) {
+        spr(vg, g_gui, 0, 0, 182, 22, x0, y0, 182 * S, 22 * S);
+        spr(vg, g_gui, 0, 22, 24, 24, x0 + (g.slot * 20 - 1) * S, y0 - 1 * S, 24 * S, 24 * S);
+    }
+    if (have_icons) {
+        int hp = g.world.last_state.health, food = g.world.last_state.food;
+        if (hp > 20) hp = 20;
+        if (food > 20) food = 20;
+        const float hy = y0 - 11 * S;
+        for (int i = 0; i < 10; i++) {
+            float hx = x0 + i * 8 * S;
+            spr(vi, g_icons, 16, 0, 9, 9, hx, hy, 9 * S, 9 * S);
+            if (hp >= i * 2 + 2) spr(vi, g_icons, 52, 0, 9, 9, hx, hy, 9 * S, 9 * S);
+            else if (hp == i * 2 + 1) spr(vi, g_icons, 61, 0, 9, 9, hx, hy, 9 * S, 9 * S);
+            float fx = x0 + 182 * S - 9 * S - i * 8 * S;
+            spr(vi, g_icons, 16, 27, 9, 9, fx, hy, 9 * S, 9 * S);
+            if (food >= i * 2 + 2) spr(vi, g_icons, 52, 27, 9, 9, fx, hy, 9 * S, 9 * S);
+            else if (food == i * 2 + 1) spr(vi, g_icons, 61, 27, 9, 9, fx, hy, 9 * S, 9 * S);
+        }
+    }
+    if (have_font) {
+        char buf[96];
+        static uint64_t last_us = 0; static float fps = 0;
+        if (last_us && now_us > last_us) fps = fps * 0.9f + (1e6f / (float)(now_us - last_us)) * 0.1f;
+        last_us = now_us;
+        snprintf(buf, sizeof(buf), "XYZ %.1f %.1f %.1f", g.me.x, g.me.y, g.me.z);
+        text(vf, buf, 6, 6, 2);
+        snprintf(buf, sizeof(buf), "%d fps  %u ms", (int)(fps + 0.5f), (unsigned)g.ping_ms);
+        text(vf, buf, 6, 24, 2);
+        float cy = y0 - 11 * S - 14 - 20;                                       // chat above the hearts, newest at the bottom
+        for (int i = 0; i < 6; i++) {
+            const auto& c = g.world.chat[i];
+            if (!c.text[0] || now_us - c.at_us > 9000000ull) continue;
+            float age = (float)(now_us - c.at_us) / 1e6f;
+            uint8_t al = age < 7.0f ? 255 : (uint8_t)(255 * (9.0f - age) / 2.0f);
+            text(vf, c.text, 6, cy, 2, al);
+            cy -= 18;
+        }
+    }
+
+    glEnable(GL_TEXTURE_2D); glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+    glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    auto flush = [&](std::vector<MeshVert>& v, const Tex2D& t) {
+        if (v.empty() || !t.id) return;
+        glBindTexture(GL_TEXTURE_2D, t.id);
+        glVertexPointer(3, GL_FLOAT, sizeof(MeshVert), &v[0].x);
+        glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(MeshVert), &v[0].r);
+        glTexCoordPointer(2, GL_FLOAT, sizeof(MeshVert), &v[0].u);
+        glDrawArrays(GL_TRIANGLES, 0, (int)v.size());
+    };
+    flush(vg, g_gui); flush(vi, g_icons); flush(vf, g_font);
+    glDisable(GL_BLEND); glDisableClientState(GL_TEXTURE_COORD_ARRAY); glDisable(GL_TEXTURE_2D);
+}
+
 void box(std::vector<MeshVert>& out, float cx, float y0, float cz, float hw, float h, uint8_t r, uint8_t g, uint8_t b) {
     static const int F[6][4][3] = {
         {{0,1,0},{0,1,1},{1,1,1},{1,1,0}}, {{0,0,0},{1,0,0},{1,0,1},{0,0,1}}, {{1,0,0},{1,1,0},{1,1,1},{1,0,1}},
@@ -324,6 +448,9 @@ void draw(Game& g, uint64_t now_us) {
         {W/2-1.f,H/2-9.f,0,255,255,255,255},{W/2+1.f,H/2+9.f,0,255,255,255,255},{W/2-1.f,H/2+9.f,0,255,255,255,255} };
     glEnableClientState(GL_VERTEX_ARRAY); glEnableClientState(GL_COLOR_ARRAY);
     draw_array(ch, 12);
+    glDisableClientState(GL_COLOR_ARRAY); glDisableClientState(GL_VERTEX_ARRAY);
+    glEnableClientState(GL_VERTEX_ARRAY); glEnableClientState(GL_COLOR_ARRAY);
+    draw_hud(g, now_us, (float)W, (float)H);
     glDisableClientState(GL_COLOR_ARRAY); glDisableClientState(GL_VERTEX_ARRAY);
     glEnable(GL_DEPTH_TEST);
 

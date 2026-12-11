@@ -87,6 +87,8 @@ int main() {
         in.sprint = pad.buttons & SCE_CTRL_L1;
         in.attack_pressed = (pad.buttons & SCE_CTRL_RTRIGGER) && !(old.buttons & SCE_CTRL_RTRIGGER);
         in.use_pressed    = (pad.buttons & SCE_CTRL_LTRIGGER) && !(old.buttons & SCE_CTRL_LTRIGGER);
+        if ((pad.buttons & SCE_CTRL_RIGHT) && !(old.buttons & SCE_CTRL_RIGHT)) in.slot_delta = 1;
+        if ((pad.buttons & SCE_CTRL_LEFT) && !(old.buttons & SCE_CTRL_LEFT)) in.slot_delta = -1;
         if (use_gl && (pad.buttons & SCE_CTRL_SELECT) && !(old.buttons & SCE_CTRL_SELECT)) glview::toggle_cull();
         old = pad;
 

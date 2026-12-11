@@ -46,6 +46,9 @@ public:
     uint32_t day_time = 0;
     std::unordered_map<uint32_t, RemoteEntity> entities;
     char last_chat[256] = {0};
+    struct ChatLine { char text[128]; uint64_t at_us; };
+    ChatLine chat[6] = {};              // newest at chat[0]
+
 
     // Stats
     uint32_t sections_loaded = 0, sections_dropped = 0, chunks_unloaded = 0, block_updates = 0;
